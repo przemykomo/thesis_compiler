@@ -196,7 +196,7 @@ pub enum TypedExprKind {
     Variable(usize),
     Function(Range<usize>),
     Field {
-        place: Box<Place>,
+        place: Box<Place>, //TODO: make call().field possible
         field: Range<usize>,
     },
     IndexPtr {
@@ -774,9 +774,19 @@ fn type_expr(
                         return None;
                     }
                     let ty = expr.ty.clone();
-                    TypedExpr {
-                        kind: TypedExprKind::Minus(Box::new(expr)),
-                        ty,
+                    match expr.kind {
+                        TypedExprKind::IntLiteral(v) => TypedExpr {
+                            kind: TypedExprKind::IntLiteral(-v),
+                            ty,
+                        },
+                        TypedExprKind::FloatLiteral(v) => TypedExpr {
+                            kind: TypedExprKind::FloatLiteral(-v),
+                            ty,
+                        },
+                        _ => TypedExpr {
+                            kind: TypedExprKind::Minus(Box::new(expr)),
+                            ty,
+                        },
                     }
                 }
                 UnaryOp::Not => {

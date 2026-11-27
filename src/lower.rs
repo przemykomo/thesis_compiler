@@ -304,6 +304,8 @@ fn lower_statement(
 
                 *label += 1;
 
+                LLVMBuildBr(builder, cond_block);
+
                 LLVMAppendExistingBasicBlock(fn_ref, cond_block);
                 LLVMPositionBuilderAtEnd(builder, cond_block);
                 let condition = lower_expr(
@@ -397,11 +399,20 @@ pub fn lower_expr(
 ) -> LLVMValueRef {
     unsafe {
         match &expr.kind {
-            TypedExprKind::IntLiteral(val) => LLVMConstInt(
-                to_llvm_type(context, &expr.ty, source, structs),
-                *val as u64,
-                1,
-            ),
+            TypedExprKind::IntLiteral(val) => {
+                if expr.ty.is_float() {
+                    LLVMConstReal(
+                        to_llvm_type(context, &expr.ty, source, structs),
+                        *val as f64,
+                    )
+                } else {
+                    LLVMConstInt(
+                        to_llvm_type(context, &expr.ty, source, structs),
+                        *val as u64,
+                        1,
+                    )
+                }
+            }
             TypedExprKind::CharLiteral(val) => {
                 LLVMConstInt(LLVMInt8TypeInContext(context), *val as u64, 0)
             }

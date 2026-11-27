@@ -923,6 +923,20 @@ pub fn call(
                         args_ptr.push(val);
                     }
                     X64Class::CLASS_SSE => {
+                        // args_ptr.push(val);
+                        let alloca = entry_alloca(
+                            context,
+                            caller_fn_ref,
+                            lower::to_llvm_type(context, &expr.ty, source, structs),
+                            c"arg".as_ptr(),
+                        );
+                        LLVMBuildStore(builder, val, alloca);
+                        let val = LLVMBuildLoad2(
+                            builder,
+                            LLVMVectorType(LLVMFloatTypeInContext(context), 2),
+                            alloca,
+                            c"arg_fvec".as_ptr(),
+                        );
                         args_ptr.push(val);
                     }
                 }

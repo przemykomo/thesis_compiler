@@ -357,6 +357,7 @@ fn parse_statement(
             let expr = parse_expr(ast, tokens, true, source)?;
             expect(Token::LBrace, ast, tokens)?;
             let body = parse_scope(ast, tokens, source)?;
+            //TODO: else if
             let else_body = if tokens.peek()?.0 == Token::Else {
                 tokens.next();
                 expect(Token::LBrace, ast, tokens)?;

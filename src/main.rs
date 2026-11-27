@@ -33,6 +33,10 @@ struct Args {
     /// Output file
     #[arg(short, long)]
     output: String,
+
+    /// Link libraries, passed to gcc
+    #[arg(short)]
+    l: Vec<String>,
 }
 
 fn main() {
@@ -68,10 +72,15 @@ fn main() {
     }
 
     if let Some(exec_file) = exec_file {
-        Command::new("gcc")
-            .args([&object_file, "-o", &exec_file])
-            .status()
-            .expect("Couldn't link the executable.");
+        let mut cmd = Command::new("gcc");
+        cmd.args([&object_file, "-o", &exec_file]);
+
+        for mut lib in args.l {
+            lib.insert_str(0, "-l");
+            cmd.arg(lib);
+        }
+
+        cmd.status().expect("Couldn't link the executable.");
     }
 }
 

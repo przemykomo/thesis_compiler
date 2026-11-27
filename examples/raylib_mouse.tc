@@ -1,0 +1,208 @@
+// A raylib example ported from C to showcase the usage of a C library.
+// https://www.raylib.com/
+// Compile and link with a system raylib installation with:
+// cargo run -- -i examples/raylib_mouse.tc -o out -lraylib -lm
+
+//------------------------------------------------------------------------------------
+// Struct declaration and bindings to used functions from raylib.h, rlgl.h, and raymath.h
+//------------------------------------------------------------------------------------
+struct Vector2 {
+    x: f32,
+    y: f32
+}
+
+struct Camera2D {
+    offset: Vector2,
+    target: Vector2,
+    rotation: f32,
+    zoom: f32
+}
+
+struct Color {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8
+}
+
+fn InitWindow(width: i32, height: i32, title: *char);
+fn CloseWindow();
+fn WindowShouldClose() -> bool;
+fn SetTargetFPS(fps: i32);
+fn IsKeyPressed(key: i32) -> bool;
+fn IsMouseButtonDown(button: i32) -> bool;
+fn IsMouseButtonPressed(button: i32) -> bool;
+fn GetMouseDelta() -> Vector2;
+fn GetRenderWidth() -> i32;
+fn GetRenderHeight() -> i32;
+fn GetMouseWheelMove() -> f32;
+fn GetMousePosition() -> Vector2;
+fn GetScreenToWorld2D(position: Vector2, camera: Camera2D) -> Vector2;
+fn BeginDrawing();
+fn ClearBackground(color: Color);
+fn BeginMode2D(camera: Camera2D);
+fn rlPushMatrix();
+fn rlPopMatrix();
+fn rlTranslatef(x: f32, y: f32, z: f32);
+fn rlRotatef(angle: f32, x: f32, y: f32, z: f32);
+fn DrawGrid(slices: i32, spacing: f32);
+fn DrawCircle(centerX: i32, centerY: i32, radius: f32, color: Color);
+fn DrawCircleV(center: Vector2, radius: f32, color: Color);
+fn DrawText(text: *char, posX: i32, posY: i32, fontSize: i32, color: Color);
+fn TextFormat(text: *char, ...) -> *char;
+fn GetMouseX() -> i32;
+fn GetMouseY() -> i32;
+fn EndDrawing();
+fn GetScreenWidth() -> i32;
+fn GetScreenHeight() -> i32;
+fn EndMode2D();
+
+fn Vector2Scale(v: Vector2, scale: f32) -> Vector2;
+fn Vector2Add(v1: Vector2, v2: Vector2) -> Vector2;
+fn Vector2Multiply(v1: Vector2, v2: Vector2) -> Vector2;
+fn Clamp(value: f32, min: f32, max: f32) -> f32;
+
+fn logf(x: f32) -> f32;
+fn expf(x: f32) -> f32;
+
+//------------------------------------------------------------------------------------
+// Program main entry point
+//------------------------------------------------------------------------------------
+fn main() -> i32 {
+    let KEY_ONE = 49;
+    let KEY_TWO = 50;
+    let MOUSE_BUTTON_LEFT = 0;
+    let MOUSE_BUTTON_RIGHT = 1;
+    let RAYWHITE = Color {r: 245, g: 245, b: 245, a: 255};
+    let MAROON = Color {r: 190, g: 33, b: 55, a: 255};
+    let DARKGRAY = Color {r: 80, g: 80, b: 80, a: 255};
+    let BLACK = Color {r: 0, g: 0, b: 0, a: 255};
+    // Initialization
+    //--------------------------------------------------------------------------------------
+    let screenWidth = 800;
+    let screenHeight = 450;
+
+    InitWindow(screenWidth, screenHeight, "raylib [core] example - 2d camera mouse zoom");
+
+    let camera = Camera2D {
+        offset: Vector2 {x: 0, y: 0},
+        target: Vector2 {x: 0, y: 0},
+        rotation: 0.0,
+        zoom: 1.0
+    };
+
+    let zoomMode = 0;       // 0-Mouse Wheel, 1-Mouse Move
+
+    SetTargetFPS(60);       // Set our game to run at 60 frames-per-second
+    //--------------------------------------------------------------------------------------
+
+    // Main game loop
+    while !WindowShouldClose()        // Detect window close button or ESC key
+    {
+        // Update
+        //----------------------------------------------------------------------------------
+        if IsKeyPressed(KEY_ONE) {
+            zoomMode = 0;
+        } else {
+            if IsKeyPressed(KEY_TWO) {
+                zoomMode = 1;
+            }
+        }
+
+        // Translate based on mouse right click
+        if IsMouseButtonDown(MOUSE_BUTTON_LEFT) {
+            let delta = GetMouseDelta();
+            delta = Vector2Scale(delta, -1.0 / camera.zoom);
+            camera.target = Vector2Add(camera.target, delta);
+        }
+
+        let renderScale = Vector2 { 
+            x: (GetRenderWidth()/GetScreenWidth()) as f32,
+            y: (GetRenderHeight()/GetScreenHeight()) as f32
+        };
+
+        if (zoomMode == 0) {
+            // Zoom based on mouse wheel
+            let wheel = GetMouseWheelMove();
+            if wheel != 0 {
+                // Get the world point that is under the mouse
+                let mouseWorldPos = GetScreenToWorld2D(GetMousePosition(), camera);
+
+                // Set the offset to where the mouse is, mouse is scaled to viewport space, but offset is in unscaled pixels
+                camera.offset = Vector2Multiply(GetMousePosition(), renderScale);
+
+                // Set the target to match, so that the camera maps the world space point
+                // under the cursor to the screen space point under the cursor at any zoom
+                camera.target = mouseWorldPos;
+
+                // Zoom increment
+                // Uses log scaling to provide consistent zoom speed
+                let scale = 0.2 * wheel;
+                camera.zoom = Clamp(expf(logf(camera.zoom)+scale), 0.125, 64.0);
+            }
+        } else {
+            // Zoom based on mouse right click
+            if IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) {
+                // Get the world point that is under the mouse
+                let mouseWorldPos = GetScreenToWorld2D(GetMousePosition(), camera);
+
+                // Set the offset to where the mouse is, mouse is scaled to viewport space, but offset is in unscaled pixels
+                camera.offset = Vector2Multiply(GetMousePosition(), renderScale);
+
+                // Set the target to match, so that the camera maps the world space point
+                // under the cursor to the screen space point under the cursor at any zoom
+                camera.target = mouseWorldPos;
+            }
+
+            if IsMouseButtonDown(MOUSE_BUTTON_RIGHT) {
+                // Zoom increment
+                // Uses log scaling to provide consistent zoom speed
+                let delta = GetMouseDelta();
+                let scale = 0.005 * delta.x;
+                camera.zoom = Clamp(expf(logf(camera.zoom)+scale), 0.125, 64.0);
+            }
+        }
+        //----------------------------------------------------------------------------------
+
+        // Draw
+        //----------------------------------------------------------------------------------
+        BeginDrawing();
+            ClearBackground(RAYWHITE);
+
+            BeginMode2D(camera);
+                // Draw the 3d grid, rotated 90 degrees and centered around 0,0
+                // just so we have something in the XY plane
+                rlPushMatrix();
+                    rlTranslatef(0, 25*50, 0);
+                    rlRotatef(90, 1, 0, 0);
+                    DrawGrid(100, 50);
+                rlPopMatrix();
+
+                // Draw a reference circle
+                DrawCircle(GetScreenWidth()/2, GetScreenHeight()/2, 50, MAROON);
+            EndMode2D();
+
+            // Draw mouse reference
+            //Vector2 mousePos = GetWorldToScreen2D(GetMousePosition(), camera)
+            DrawCircleV(GetMousePosition(), 4, DARKGRAY);
+            let pos = Vector2Add(GetMousePosition(), Vector2 { x: -44, y: -24 });
+            DrawText(TextFormat("[%i, %i]", GetMouseX(), GetMouseY()), pos.x as i32, pos.y as i32, 20, BLACK);
+
+            DrawText("[1][2] Select mouse zoom mode (Wheel or Move)", 20, 20, 20, DARKGRAY);
+            if zoomMode == 0 {
+                DrawText("Mouse left button drag to move, mouse wheel to zoom", 20, 50, 20, DARKGRAY);
+            } else {
+                DrawText("Mouse left button drag to move, mouse press and move to zoom", 20, 50, 20, DARKGRAY);
+            }
+
+        EndDrawing();
+        //----------------------------------------------------------------------------------
+    }
+
+    // De-Initialization
+    //--------------------------------------------------------------------------------------
+    CloseWindow();        // Close window and OpenGL context
+    //--------------------------------------------------------------------------------------
+
+    return 0;
+}

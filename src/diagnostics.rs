@@ -139,7 +139,8 @@ fn d(msg: &str, range: &Range<usize>, lines: &[usize], source: &str) {
     if line_src.ends_with('\n') {
         line_src = &line_src[..line_src.len() - 1];
     }
-    println!("Line {line}: {msg}: `{s}`\n{line_src}");
+    let l = line + 1;
+    println!("Line {l}: {msg}: `{s}`\n{line_src}");
     let col_start = range.start - lines[line];
     let col_end = (range.end - lines[line]).min(lines[line + 1]);
     print!("{: >width$}", "", width = col_start);
