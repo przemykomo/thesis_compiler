@@ -6,7 +6,20 @@ mod tests {
         process::{Command, Stdio},
     };
 
-    use crate::{compile, compile_and_link};
+    use crate::{compile, diagnostics::Diagnostic};
+
+    pub fn compile_and_link(
+        object_file: &str,
+        exec_file: &str,
+        source: &str,
+    ) -> Result<(), Vec<Diagnostic>> {
+        compile(object_file, source)?;
+        Command::new("gcc")
+            .args([object_file, "-o", exec_file])
+            .status()
+            .expect("Couldn't link the executable.");
+        Ok(())
+    }
 
     #[test]
     fn empty() {

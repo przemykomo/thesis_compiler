@@ -32,6 +32,7 @@ fn parse_item<'a>(ast: &mut ParsedFile<'a>, tokens: TokenIter, source: &'a str) 
     match token.0 {
         Token::Fn => parse_fn(ast, tokens, source)?,
         Token::Struct => parse_struct(ast, tokens, source)?,
+        // TODO error productions for C-style functions here
         _ => {
             ast.diagnostics.push(Diagnostic::UnexpectedToken {
                 unexpected: token.0,
@@ -460,6 +461,7 @@ fn parse_expr_int(
 
         match op {
             BinaryOp::Index => {
+                //TODO min_bp should be 0 here I think
                 let index = parse_expr_int(ast, tokens, rbp, condition, source);
                 let Some(index) = index else {
                     skip_to(tokens, &[Token::RBracket]);

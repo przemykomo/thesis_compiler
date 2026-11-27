@@ -16,22 +16,45 @@ use crate::{
     lower::lower_to_llvm,
     parser::parse_tokens,
 };
+use clap::Parser;
 use llvm_sys::{
     core::LLVMContextDispose,
     target_machine::{LLVMCodeGenFileType, LLVMTargetMachineEmitToFile},
 };
 use logos::Logos;
 
-fn main() {
-    //TODO cli args
+#[derive(Parser, Debug)]
+#[command(version, about, long_about = None)]
+struct Args {
+    /// Input file
+    #[arg(short, long)]
+    input: String,
 
-    let source_file = "test/sample.tc";
-    let object_file = "out.o";
-    let exec_file = "out";
+    /// Output file
+    #[arg(short, long)]
+    output: String,
+}
+
+fn main() {
+    let args = Args::parse();
+    let link = !args.output.ends_with(".o");
+
+    let source_file = args.input;
+    let mut object_file;
+    let exec_file;
+    if link {
+        object_file = args.output.clone();
+        object_file.push_str(".o");
+        exec_file = Some(args.output);
+    } else {
+        object_file = args.output;
+        exec_file = None;
+    };
+
     let source =
         fs::read_to_string(&source_file).expect("Should have been able to read the source file.");
 
-    if let Err(diagnostics) = compile_and_link(object_file, exec_file, &source) {
+    if let Err(diagnostics) = compile(&object_file, &source) {
         let mut lines = vec![0];
         lines.extend(
             source
@@ -41,20 +64,15 @@ fn main() {
         );
         lines.push(source.len());
         print_diagnostics(&diagnostics, &lines, &source);
+        return;
     }
-}
 
-pub fn compile_and_link(
-    object_file: &str,
-    exec_file: &str,
-    source: &str,
-) -> Result<(), Vec<Diagnostic>> {
-    compile(object_file, source)?;
-    Command::new("gcc")
-        .args([object_file, "-o", exec_file])
-        .status()
-        .expect("Couldn't link the executable.");
-    Ok(())
+    if let Some(exec_file) = exec_file {
+        Command::new("gcc")
+            .args([&object_file, "-o", &exec_file])
+            .status()
+            .expect("Couldn't link the executable.");
+    }
 }
 
 pub fn compile(object_file: &str, source: &str) -> Result<(), Vec<Diagnostic>> {
