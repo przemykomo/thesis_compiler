@@ -37,6 +37,10 @@ struct Args {
     /// Link libraries, passed to gcc
     #[arg(short)]
     l: Vec<String>,
+
+    /// Optimization level, passed to LLVM
+    #[arg(short = 'O', default_value_t = 2, value_parser = clap::value_parser!(u8).range(0..=3))]
+    opt: u8,
 }
 
 fn main() {
@@ -58,7 +62,7 @@ fn main() {
     let source =
         fs::read_to_string(&source_file).expect("Should have been able to read the source file.");
 
-    if let Err(diagnostics) = compile(&object_file, &source) {
+    if let Err(diagnostics) = compile(&object_file, &source, args.opt) {
         let mut lines = vec![0];
         lines.extend(
             source
@@ -84,7 +88,7 @@ fn main() {
     }
 }
 
-pub fn compile(object_file: &str, source: &str) -> Result<(), Vec<Diagnostic>> {
+pub fn compile(object_file: &str, source: &str, opt: u8) -> Result<(), Vec<Diagnostic>> {
     let lex = Token::lexer(&source).spanned();
 
     let mut tokens = Vec::new();
@@ -114,7 +118,7 @@ pub fn compile(object_file: &str, source: &str) -> Result<(), Vec<Diagnostic>> {
 
     // println!("No errors detected.");
 
-    let (context, machine, module) = lower_to_llvm(typed_ast, &source);
+    let (context, machine, module) = lower_to_llvm(typed_ast, &source, opt);
 
     unsafe {
         // llvm_sys::core::LLVMDumpModule(module);

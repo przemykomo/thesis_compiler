@@ -13,7 +13,7 @@ mod tests {
         exec_file: &str,
         source: &str,
     ) -> Result<(), Vec<Diagnostic>> {
-        compile(object_file, source)?;
+        compile(object_file, source, 0)?;
         Command::new("gcc")
             .args([object_file, "-o", exec_file])
             .status()
@@ -91,6 +91,7 @@ mod tests {
                 return 0;
             }
         "#,
+                0
             )
             .is_err()
         );
@@ -107,6 +108,7 @@ mod tests {
                 return a * 3 - b;
             }
         "#,
+                0
             )
             .is_err()
         );
@@ -123,6 +125,7 @@ mod tests {
                 return a;
             }
         "#,
+                0
             )
             .is_err()
         );
@@ -139,6 +142,7 @@ mod tests {
                 return 0;
             }
         "#,
+                0
             )
             .is_err()
         );
@@ -156,6 +160,7 @@ mod tests {
                 return 0;
             }
         "#,
+                0
             )
             .is_err()
         );
@@ -185,6 +190,7 @@ mod tests {
                 return 0;
             }
         "#,
+            0,
         )
         .unwrap();
 
@@ -254,6 +260,7 @@ mod tests {
                 };
             }
         "#,
+            0,
         )
         .unwrap();
 

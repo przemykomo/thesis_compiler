@@ -29,6 +29,7 @@ pub struct Variable {
 pub fn lower_to_llvm(
     typed_ast: TypedAST,
     source: &str,
+    opt: u8,
 ) -> (LLVMContextRef, LLVMTargetMachineRef, LLVMModuleRef) {
     unsafe {
         let context = LLVMContextCreate();
@@ -51,13 +52,20 @@ pub fn lower_to_llvm(
             panic!("get target");
         }
 
-        let opt = LLVMCreateTargetMachineOptions();
-        LLVMTargetMachineOptionsSetCPU(opt, c"x86-64".as_ptr());
-        LLVMTargetMachineOptionsSetABI(opt, c"sysv".as_ptr());
-        LLVMTargetMachineOptionsSetRelocMode(opt, LLVMRelocMode::LLVMRelocPIC);
-        LLVMTargetMachineOptionsSetCodeGenOptLevel(opt, LLVMCodeGenOptLevel::LLVMCodeGenLevelNone);
+        let options = LLVMCreateTargetMachineOptions();
+        LLVMTargetMachineOptionsSetCPU(options, c"x86-64".as_ptr());
+        LLVMTargetMachineOptionsSetABI(options, c"sysv".as_ptr());
+        LLVMTargetMachineOptionsSetRelocMode(options, LLVMRelocMode::LLVMRelocPIC);
+        let opt = match opt {
+            0 => LLVMCodeGenOptLevel::LLVMCodeGenLevelNone,
+            1 => LLVMCodeGenOptLevel::LLVMCodeGenLevelLess,
+            2 => LLVMCodeGenOptLevel::LLVMCodeGenLevelDefault,
+            3 => LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive,
+            _ => unreachable!(),
+        };
+        LLVMTargetMachineOptionsSetCodeGenOptLevel(options, opt);
 
-        let machine = LLVMCreateTargetMachineWithOptions(target, triple, opt);
+        let machine = LLVMCreateTargetMachineWithOptions(target, triple, options);
 
         let data_layout = LLVMCreateTargetDataLayout(machine);
         LLVMSetDataLayout(module, LLVMCopyStringRepOfTargetData(data_layout));
