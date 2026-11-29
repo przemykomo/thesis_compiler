@@ -443,14 +443,17 @@ fn type_block(
                             to: ty.clone(),
                         });
                     }
+                    scope.insert(Variable {
+                        ident: ident.clone(),
+                        ty: Some(ty.clone()),
+                    });
                 } else {
                     expr.coerce_default();
+                    scope.insert(Variable {
+                        ident: ident.clone(),
+                        ty: Some(expr.ty.clone()),
+                    });
                 }
-
-                scope.insert(Variable {
-                    ident: ident.clone(),
-                    ty: Some(expr.ty.clone()),
-                });
 
                 statements.push(TypedStatement::Let {
                     ident: ident.clone(),
