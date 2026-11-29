@@ -17,7 +17,6 @@ pub fn parse_tokens<'a>(tokens: Vec<(Token, Range<usize>)>, source: &'a str) -> 
     while tokens.peek().is_some() {
         if parse_item(&mut ast, &mut tokens, source).is_none() {
             if tokens.peek().is_none() {
-                //TODO idk if this won't produce some false EOF diagnostics sometimes
                 ast.diagnostics.push(Diagnostic::EOF);
             }
             skip_to(&mut tokens, &ITEMS_FIRST);
@@ -352,29 +351,7 @@ fn parse_statement(
                 ty,
             }
         }
-        Token::If => {
-            tokens.next();
-            let expr = parse_expr(ast, tokens, true, source)?;
-            expect(Token::LBrace, ast, tokens)?;
-            let body = parse_scope(ast, tokens, source)?;
-            //TODO: else if
-            let else_body = if tokens.peek()?.0 == Token::Else {
-                tokens.next();
-                expect(Token::LBrace, ast, tokens)?;
-                let else_body = parse_scope(ast, tokens, source)?;
-                // expect(Token::RBrace, ast, tokens)?;
-                Some(else_body)
-            } else {
-                None
-            };
-
-            skip_semi = true;
-            Statement::If {
-                expr,
-                body,
-                else_body,
-            }
-        }
+        Token::If => parse_if(ast, tokens, source, &mut skip_semi)?,
         Token::While => {
             tokens.next();
             let expr = parse_expr(ast, tokens, true, source)?;
@@ -408,6 +385,41 @@ fn parse_statement(
     };
 
     Some((stmt, skip_semi))
+}
+
+fn parse_if(
+    ast: &mut ParsedFile<'_>,
+    tokens: TokenIter,
+    source: &str,
+    skip_semi: &mut bool,
+) -> Option<Statement> {
+    tokens.next();
+    let expr = parse_expr(ast, tokens, true, source)?;
+    expect(Token::LBrace, ast, tokens)?;
+    let body = parse_scope(ast, tokens, source)?;
+    let else_body = if tokens.peek()?.0 == Token::Else {
+        tokens.next();
+        if tokens.peek()?.0 == Token::If {
+            let Some(stmt) = parse_if(ast, tokens, source, skip_semi) else {
+                skip_to(tokens, &[Token::RBrace]);
+                return None;
+            };
+
+            Some(vec![stmt])
+        } else {
+            expect(Token::LBrace, ast, tokens)?;
+            let else_body = parse_scope(ast, tokens, source)?;
+            Some(else_body)
+        }
+    } else {
+        None
+    };
+    *skip_semi = true;
+    Some(Statement::If {
+        expr,
+        body,
+        else_body,
+    })
 }
 
 // Struct literals cause ambiguity in cases such as `if identifier {` so they are disabled in
