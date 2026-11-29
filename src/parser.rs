@@ -105,7 +105,6 @@ fn parse_fn_args(
     source: &str,
 ) -> Option<(Vec<FieldDecl>, bool)> {
     let mut fields = Vec::new();
-    //TODO This could be just a loop {} I think
     while tokens.peek()?.0 != Token::RParen {
         if tokens.peek()?.0 == Token::Ellipsis {
             let (_, range) = tokens.next().unwrap();
@@ -143,7 +142,6 @@ fn parse_field_decl_list(
     source: &str,
 ) -> Option<Vec<FieldDecl>> {
     let mut fields = Vec::new();
-    //TODO This could be just a loop {} I think
     while tokens.peek()?.0 != end {
         if let Some(field) = parse_field_decl(ast, tokens, source) {
             fields.push(field);
@@ -494,7 +492,6 @@ fn parse_expr_int(
             BinaryOp::Call => {
                 let mut args = Vec::new();
 
-                //TODO This could be just a loop {} I think
                 while tokens.peek()?.0 != Token::RParen {
                     if let Some(expr) = parse_expr(ast, tokens, condition, source) {
                         args.push(expr);
@@ -642,7 +639,6 @@ fn parse_expr_atom(
 
                 let mut fields = Vec::new();
 
-                //TODO This could be just a loop {} I think
                 while tokens.peek()?.0 != Token::RBrace {
                     if let Some(field) = parse_field_expr(ast, tokens, source) {
                         fields.push(field);

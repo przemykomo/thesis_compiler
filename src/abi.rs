@@ -152,7 +152,6 @@ fn create_abi_info(
                         }
                     }
                 }
-                //TODO array type
                 LLVMStructTypeInContext(context, members.as_mut_ptr(), members.len() as u32, 0)
             }
         };
