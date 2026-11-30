@@ -472,8 +472,7 @@ fn parse_expr_int(
 
         match op {
             BinaryOp::Index => {
-                //TODO min_bp should be 0 here I think
-                let index = parse_expr_int(ast, tokens, rbp, condition, source);
+                let index = parse_expr_int(ast, tokens, 0, condition, source);
                 let Some(index) = index else {
                     skip_to(tokens, &[Token::RBracket]);
                     continue;

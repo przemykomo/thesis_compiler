@@ -34,7 +34,7 @@ struct Args {
     #[arg(short, long)]
     output: String,
 
-    /// Link libraries, passed to gcc
+    /// Link libraries, passed to the linker
     #[arg(short)]
     l: Vec<String>,
 
