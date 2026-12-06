@@ -81,6 +81,7 @@ pub fn lower_to_llvm(
                 module,
                 source,
                 &typed_ast.structs,
+                &typed_ast.unions,
                 data_layout,
                 typed_fn,
             );
@@ -105,6 +106,8 @@ pub fn lower_to_llvm(
                     &mut vars,
                     source,
                     &typed_ast.structs,
+                    &typed_ast.unions,
+                    data_layout,
                 );
 
                 for statement in &body.statements {
@@ -120,6 +123,7 @@ pub fn lower_to_llvm(
                         &mut label,
                         None,
                         &typed_ast.structs,
+                        &typed_ast.unions,
                         data_layout,
                     );
                 }
@@ -164,6 +168,7 @@ fn lower_statement(
     label: &mut usize,
     loop_ctx: Option<LoopCtx>,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
 ) {
     unsafe {
@@ -184,6 +189,7 @@ fn lower_statement(
                         fn_ref,
                         source,
                         structs,
+                        unions,
                         data_layout,
                     );
                     LLVMBuildStore(builder, value, ptr);
@@ -203,6 +209,7 @@ fn lower_statement(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 let then_block = LLVMCreateBasicBlockInContext(
@@ -245,6 +252,7 @@ fn lower_statement(
                         label,
                         loop_ctx,
                         structs,
+                        unions,
                         data_layout,
                     );
                 }
@@ -271,6 +279,7 @@ fn lower_statement(
                             label,
                             loop_ctx,
                             structs,
+                            unions,
                             data_layout,
                         );
                     }
@@ -325,6 +334,7 @@ fn lower_statement(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 LLVMBuildCondBr(builder, condition, body_block, end_block);
@@ -348,6 +358,7 @@ fn lower_statement(
                             end_block,
                         }),
                         structs,
+                        unions,
                         data_layout,
                     );
                 }
@@ -367,6 +378,7 @@ fn lower_statement(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     abi_info,
                     data_layout,
                 );
@@ -387,6 +399,7 @@ fn lower_statement(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
             }
@@ -403,6 +416,7 @@ pub fn lower_expr(
     fn_ref: LLVMValueRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
 ) -> LLVMValueRef {
     unsafe {
@@ -410,12 +424,12 @@ pub fn lower_expr(
             TypedExprKind::IntLiteral(val) => {
                 if expr.ty.is_float() {
                     LLVMConstReal(
-                        to_llvm_type(context, &expr.ty, source, structs),
+                        to_llvm_type(context, &expr.ty, source, structs, unions, data_layout),
                         *val as f64,
                     )
                 } else {
                     LLVMConstInt(
-                        to_llvm_type(context, &expr.ty, source, structs),
+                        to_llvm_type(context, &expr.ty, source, structs, unions, data_layout),
                         *val as u64,
                         1,
                     )
@@ -427,9 +441,10 @@ pub fn lower_expr(
             TypedExprKind::BoolLiteral(val) => {
                 LLVMConstInt(LLVMInt1TypeInContext(context), *val as u64, 0)
             }
-            TypedExprKind::FloatLiteral(val) => {
-                LLVMConstReal(to_llvm_type(context, &expr.ty, source, structs), *val)
-            }
+            TypedExprKind::FloatLiteral(val) => LLVMConstReal(
+                to_llvm_type(context, &expr.ty, source, structs, unions, data_layout),
+                *val,
+            ),
             TypedExprKind::StringLiteral(s) => LLVMBuildGlobalString(
                 builder,
                 CString::new(s.clone()).unwrap().as_ptr(), //TODO remove clone
@@ -445,6 +460,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
 
@@ -459,6 +475,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 )
             }
@@ -472,6 +489,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 let rhs = lower_expr(
@@ -483,6 +501,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
 
@@ -498,6 +517,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 let rhs_v = lower_expr(
@@ -509,6 +529,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
 
@@ -560,6 +581,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 let rhs = lower_expr(
@@ -571,6 +593,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
 
@@ -589,6 +612,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 let value = lower_expr(
@@ -600,6 +624,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
 
@@ -617,11 +642,12 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 let lhs = LLVMBuildLoad2(
                     builder,
-                    to_llvm_type(context, &lhs.ty, source, structs),
+                    to_llvm_type(context, &lhs.ty, source, structs, unions, data_layout),
                     ptr,
                     c"lhs".as_ptr(),
                 );
@@ -634,6 +660,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
 
@@ -652,6 +679,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 LLVMBuildNeg(builder, value, c"neg".as_ptr())
@@ -666,6 +694,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 LLVMBuildNot(builder, value, c"not".as_ptr())
@@ -679,10 +708,11 @@ pub fn lower_expr(
                 fn_ref,
                 source,
                 structs,
+                unions,
                 data_layout,
             ),
             TypedExprKind::Deref(expr) => {
-                let ty = to_llvm_type(context, &expr.ty, source, structs);
+                let ty = to_llvm_type(context, &expr.ty, source, structs, unions, data_layout);
                 let ptr = lower_expr(
                     expr,
                     context,
@@ -692,6 +722,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
                 LLVMBuildLoad2(builder, ty, ptr, c"deref".as_ptr())
@@ -707,6 +738,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
 
@@ -714,14 +746,14 @@ pub fn lower_expr(
                     LLVMBuildBitCast(
                         builder,
                         value,
-                        to_llvm_type(context, ty, source, structs),
+                        to_llvm_type(context, ty, source, structs, unions, data_layout),
                         c"bitcast".as_ptr(),
                     )
                 } else if src_ty.is_int_char_bool() && ty.is_int_char_bool() {
                     LLVMBuildIntCast2(
                         builder,
                         value,
-                        to_llvm_type(context, ty, source, structs),
+                        to_llvm_type(context, ty, source, structs, unions, data_layout),
                         src_ty.is_signed() as i32,
                         c"intcast".as_ptr(),
                     )
@@ -729,7 +761,7 @@ pub fn lower_expr(
                     LLVMBuildFPCast(
                         builder,
                         value,
-                        to_llvm_type(context, ty, source, structs),
+                        to_llvm_type(context, ty, source, structs, unions, data_layout),
                         c"fpcast".as_ptr(),
                     )
                 } else if src_ty.is_int() && ty.is_float() {
@@ -737,14 +769,14 @@ pub fn lower_expr(
                         LLVMBuildSIToFP(
                             builder,
                             value,
-                            to_llvm_type(context, ty, source, structs),
+                            to_llvm_type(context, ty, source, structs, unions, data_layout),
                             c"sitofp".as_ptr(),
                         )
                     } else {
                         LLVMBuildUIToFP(
                             builder,
                             value,
-                            to_llvm_type(context, ty, source, structs),
+                            to_llvm_type(context, ty, source, structs, unions, data_layout),
                             c"uitofp".as_ptr(),
                         )
                     }
@@ -753,14 +785,14 @@ pub fn lower_expr(
                         LLVMBuildFPToSI(
                             builder,
                             value,
-                            to_llvm_type(context, ty, source, structs),
+                            to_llvm_type(context, ty, source, structs, unions, data_layout),
                             c"fptosi".as_ptr(),
                         )
                     } else {
                         LLVMBuildFPToUI(
                             builder,
                             value,
-                            to_llvm_type(context, ty, source, structs),
+                            to_llvm_type(context, ty, source, structs, unions, data_layout),
                             c"fptoui".as_ptr(),
                         )
                     }
@@ -769,7 +801,14 @@ pub fn lower_expr(
                 }
             }
             TypedExprKind::StructLiteral { fields } => {
-                let mut val = LLVMGetPoison(to_llvm_type(context, &expr.ty, source, structs));
+                let mut val = LLVMGetPoison(to_llvm_type(
+                    context,
+                    &expr.ty,
+                    source,
+                    structs,
+                    unions,
+                    data_layout,
+                ));
 
                 for (i, expr) in fields.iter().enumerate() {
                     val = LLVMBuildInsertValue(
@@ -784,6 +823,7 @@ pub fn lower_expr(
                             fn_ref,
                             source,
                             structs,
+                            unions,
                             data_layout,
                         ),
                         i as u32,
@@ -793,11 +833,23 @@ pub fn lower_expr(
 
                 val
             }
+            TypedExprKind::UnionLiteral { expr } => lower_expr(
+                expr,
+                context,
+                module,
+                builder,
+                vars,
+                fn_ref,
+                source,
+                structs,
+                unions,
+                data_layout,
+            ),
             TypedExprKind::Variable(v) => {
                 let var = &vars[*v];
                 LLVMBuildLoad2(
                     builder,
-                    to_llvm_type(context, &var.ty, source, structs),
+                    to_llvm_type(context, &var.ty, source, structs, unions, data_layout),
                     var.ptr,
                     CString::new(source[var.ident.clone()].to_owned())
                         .unwrap()
@@ -821,12 +873,13 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                 );
 
                 LLVMBuildLoad2(
                     builder,
-                    to_llvm_type(context, &expr.ty, source, structs),
+                    to_llvm_type(context, &expr.ty, source, structs, unions, data_layout),
                     ptr,
                     CString::new(source[field.clone()].to_owned())
                         .unwrap()
@@ -834,7 +887,7 @@ pub fn lower_expr(
                 )
             }
             TypedExprKind::IndexPtr { ptr, index } => {
-                let llvm_ty = to_llvm_type(context, &expr.ty, source, structs);
+                let llvm_ty = to_llvm_type(context, &expr.ty, source, structs, unions, data_layout);
                 let ptr = lower_ptr_index(
                     llvm_ty,
                     context,
@@ -844,6 +897,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                     ptr,
                     index,
@@ -851,7 +905,7 @@ pub fn lower_expr(
                 LLVMBuildLoad2(builder, llvm_ty, ptr, c"".as_ptr())
             }
             TypedExprKind::IndexArr { place, index } => {
-                let llvm_ty = to_llvm_type(context, &expr.ty, source, structs);
+                let llvm_ty = to_llvm_type(context, &expr.ty, source, structs, unions, data_layout);
                 let ptr = lower_array_index(
                     llvm_ty,
                     context,
@@ -861,6 +915,7 @@ pub fn lower_expr(
                     fn_ref,
                     source,
                     structs,
+                    unions,
                     data_layout,
                     place,
                     index,
@@ -868,7 +923,14 @@ pub fn lower_expr(
                 LLVMBuildLoad2(builder, llvm_ty, ptr, c"".as_ptr())
             }
             TypedExprKind::ArrayLiteral(exprs) => {
-                let mut val = LLVMGetPoison(to_llvm_type(context, &expr.ty, source, structs));
+                let mut val = LLVMGetPoison(to_llvm_type(
+                    context,
+                    &expr.ty,
+                    source,
+                    structs,
+                    unions,
+                    data_layout,
+                ));
 
                 for (i, expr) in exprs.iter().enumerate() {
                     val = LLVMBuildInsertValue(
@@ -883,6 +945,7 @@ pub fn lower_expr(
                             fn_ref,
                             source,
                             structs,
+                            unions,
                             data_layout,
                         ),
                         i as u32,
@@ -891,6 +954,26 @@ pub fn lower_expr(
                 }
 
                 val
+            }
+            TypedExprKind::Variant { place } => {
+                let ptr = lower_place(
+                    place,
+                    context,
+                    module,
+                    builder,
+                    vars,
+                    fn_ref,
+                    source,
+                    structs,
+                    unions,
+                    data_layout,
+                );
+                LLVMBuildLoad2(
+                    builder,
+                    to_llvm_type(context, &expr.ty, source, structs, unions, data_layout),
+                    ptr,
+                    c"variant".as_ptr(),
+                )
             }
         }
     }
@@ -946,6 +1029,7 @@ fn lower_place(
     fn_ref: LLVMValueRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
 ) -> LLVMValueRef {
     match &place.kind {
@@ -958,11 +1042,12 @@ fn lower_place(
             fn_ref,
             source,
             structs,
+            unions,
             data_layout,
         ),
         PlaceKind::Variable(v) => vars[*v].ptr,
         PlaceKind::IndexPtr(lhs, idx) => lower_ptr_index(
-            to_llvm_type(context, &place.ty, source, structs),
+            to_llvm_type(context, &place.ty, source, structs, unions, data_layout),
             context,
             module,
             builder,
@@ -970,12 +1055,13 @@ fn lower_place(
             fn_ref,
             source,
             structs,
+            unions,
             data_layout,
             lhs,
             idx,
         ),
         PlaceKind::IndexArr(arr, idx) => lower_array_index(
-            to_llvm_type(context, &place.ty, source, structs),
+            to_llvm_type(context, &place.ty, source, structs, unions, data_layout),
             context,
             module,
             builder,
@@ -983,6 +1069,7 @@ fn lower_place(
             fn_ref,
             source,
             structs,
+            unions,
             data_layout,
             arr,
             idx,
@@ -997,6 +1084,7 @@ fn lower_place(
             fn_ref,
             source,
             structs,
+            unions,
             data_layout,
         ),
     }
@@ -1011,6 +1099,7 @@ fn lower_ptr_index(
     fn_ref: LLVMValueRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
     lhs: &TypedExpr,
     idx: &TypedExpr,
@@ -1024,6 +1113,7 @@ fn lower_ptr_index(
         fn_ref,
         source,
         structs,
+        unions,
         data_layout,
     );
     let idx = lower_expr(
@@ -1035,6 +1125,7 @@ fn lower_ptr_index(
         fn_ref,
         source,
         structs,
+        unions,
         data_layout,
     );
     let mut indices = [idx];
@@ -1051,6 +1142,7 @@ fn lower_array_index(
     fn_ref: LLVMValueRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
     place: &Place,
     index: &TypedExpr,
@@ -1064,6 +1156,7 @@ fn lower_array_index(
         fn_ref,
         source,
         structs,
+        unions,
         data_layout,
     );
     let idx = lower_expr(
@@ -1075,6 +1168,7 @@ fn lower_array_index(
         fn_ref,
         source,
         structs,
+        unions,
         data_layout,
     );
     let mut indices = [idx];
@@ -1092,6 +1186,7 @@ fn lower_field_access(
     fn_ref: LLVMValueRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
 ) -> LLVMValueRef {
     unsafe {
@@ -1110,6 +1205,7 @@ fn lower_field_access(
             fn_ref,
             source,
             structs,
+            unions,
             data_layout,
         );
         let idx = decl
@@ -1120,7 +1216,7 @@ fn lower_field_access(
 
         LLVMBuildStructGEP2(
             builder,
-            to_llvm_type(context, &place.ty, source, structs),
+            to_llvm_type(context, &place.ty, source, structs, unions, data_layout),
             ptr,
             idx as u32,
             c"gep".as_ptr(),
@@ -1133,6 +1229,8 @@ pub fn to_llvm_type(
     ty: &Type,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
+    data_layout: LLVMTargetDataRef,
 ) -> LLVMTypeRef {
     unsafe {
         use Type::*;
@@ -1158,14 +1256,32 @@ pub fn to_llvm_type(
                 let mut fields: Vec<LLVMTypeRef> = decl
                     .fields
                     .iter()
-                    .map(|f| to_llvm_type(context, &f.ty, source, structs))
+                    .map(|f| to_llvm_type(context, &f.ty, source, structs, unions, data_layout))
                     .collect();
 
                 LLVMStructTypeInContext(context, fields.as_mut_ptr(), fields.len() as u32, 0)
             }
-            Array(ty, len) => {
-                LLVMArrayType2(to_llvm_type(context, ty, source, structs), *len as u64)
+            Union(ident) => {
+                let decl = unions.get(&source[ident.clone()]).unwrap();
+
+                let f = decl
+                    .fields
+                    .iter()
+                    .max_by_key(|f| {
+                        LLVMABISizeOfType(
+                            data_layout,
+                            to_llvm_type(context, &f.ty, source, structs, unions, data_layout),
+                        )
+                    })
+                    .unwrap();
+
+                to_llvm_type(context, &f.ty, source, structs, unions, data_layout)
             }
+            Array(ty, len) => LLVMArrayType2(
+                to_llvm_type(context, ty, source, structs, unions, data_layout),
+                *len as u64,
+            ),
+            Custom(_) => unreachable!(),
         }
     }
 }

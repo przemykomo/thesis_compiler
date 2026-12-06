@@ -6,6 +6,7 @@ use crate::{ast::*, diagnostics::Diagnostic};
 pub struct TypedAST<'a> {
     pub functions: HashMap<&'a str, TypedFn>,
     pub structs: HashMap<&'a str, StructDecl>,
+    pub unions: HashMap<&'a str, StructDecl>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -190,6 +191,10 @@ pub enum TypedExprKind {
         // ident: Range<usize>,
         fields: Vec<TypedExpr>,
     },
+    UnionLiteral {
+        // variant: Range<usize>,
+        expr: Box<TypedExpr>,
+    },
 
     //TODO split up to variable and function access?
     // Identifier(Range<usize>),
@@ -198,6 +203,9 @@ pub enum TypedExprKind {
     Field {
         place: Box<Place>, //TODO: make call().field possible
         field: Range<usize>,
+    },
+    Variant {
+        place: Box<Place>,
     },
     IndexPtr {
         ptr: Box<TypedExpr>,
@@ -255,7 +263,7 @@ impl Scope {
     }
 }
 
-pub fn perform_csa<'a>(ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a> {
+pub fn perform_csa<'a>(mut ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a> {
     let mut diagnostics = Vec::new();
     // Ensure that there is no recursive structs, as these have infinite size
     for (_, decl) in &ast.structs {
@@ -263,6 +271,30 @@ pub fn perform_csa<'a>(ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a> {
     }
 
     let mut functions = HashMap::new();
+    for (_, decl) in &mut ast.functions {
+        for arg in &mut decl.args {
+            if let Some(ty) =
+                realize_custom_ty(&ast.structs, &ast.unions, &mut diagnostics, source, &arg.ty)
+            {
+                arg.ty = ty;
+            } else {
+                arg.ty = Type::Void;
+            }
+        }
+
+        if let Some(ty) = realize_custom_ty(
+            &ast.structs,
+            &ast.unions,
+            &mut diagnostics,
+            source,
+            &decl.return_ty,
+        ) {
+            decl.return_ty = ty;
+        } else {
+            decl.return_ty = Type::Void;
+        }
+    }
+
     for (_, decl) in &ast.functions {
         let typed_fn = type_fn(decl, &ast, &mut diagnostics, source);
         functions.insert(&source[typed_fn.ident.clone()], typed_fn);
@@ -271,6 +303,7 @@ pub fn perform_csa<'a>(ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a> {
     let typed = TypedAST {
         functions,
         structs: ast.structs,
+        unions: ast.unions,
         diagnostics,
     };
 
@@ -288,8 +321,10 @@ fn check_recursive_structs<'a>(
     for field in &decl.fields {
         let mut tmp = &field.ty;
         while let Type::Pointer(ty) = tmp {
-            if let Type::Struct(ref ident) = **ty {
-                if !ast.structs.contains_key(&source[ident.clone()]) {
+            if let Type::Custom(ref ident) = **ty {
+                if !ast.structs.contains_key(&source[ident.clone()])
+                    && !ast.unions.contains_key(&source[ident.clone()])
+                {
                     diagnostics.push(Diagnostic::NoTypeNamed {
                         range: ident.clone(),
                     });
@@ -303,7 +338,11 @@ fn check_recursive_structs<'a>(
             continue;
         };
 
-        let Some(field_decl) = ast.structs.get(&source[ident.clone()]) else {
+        let Some(field_decl) = ast
+            .structs
+            .get(&source[ident.clone()])
+            .or_else(|| ast.unions.get(&source[ident.clone()]))
+        else {
             diagnostics.push(Diagnostic::NoTypeNamed {
                 range: ident.clone(),
             });
@@ -336,21 +375,36 @@ fn type_fn(
         visible_vars: Vec::new(),
     };
 
+    let mut args = decl.args.clone();
+    for arg in &mut args {
+        if let Type::Custom(ident) = &arg.ty {
+            if ast.structs.contains_key(&source[ident.clone()]) {
+                arg.ty = Type::Struct(ident.clone());
+            } else if ast.unions.contains_key(&source[ident.clone()]) {
+                arg.ty = Type::Union(ident.clone());
+            } else {
+                diagnostics.push(Diagnostic::NoTypeNamed {
+                    range: ident.clone(),
+                });
+            }
+        }
+    }
+
     let Some(body) = &decl.body else {
         return TypedFn {
             ident: decl.ident.clone(),
             return_ty: decl.return_ty.clone(),
-            args: decl.args.clone(),
+            args,
             variadic: decl.variadic,
             body: None,
             scope,
         };
     };
 
-    for arg in &decl.args {
+    for arg in args {
         scope.insert(Variable {
             ident: arg.ident.clone(),
-            ty: Some(arg.ty.clone()),
+            ty: Some(arg.ty),
         });
     }
 
@@ -416,9 +470,11 @@ fn type_block(
                         }
                     };
 
+                    let ty = realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, ty);
+
                     scope.insert(Variable {
                         ident: ident.clone(),
-                        ty: Some(ty.clone()),
+                        ty,
                     });
                     statements.push(TypedStatement::Let {
                         ident: ident.clone(),
@@ -428,6 +484,12 @@ fn type_block(
                 };
 
                 let Some(mut expr) = type_expr(ast, scope, expr, diagnostics, source) else {
+                    let ty = ty
+                        .as_ref()
+                        .map(|ty| {
+                            realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, ty)
+                        })
+                        .flatten();
                     scope.insert(Variable {
                         ident: ident.clone(),
                         ty: ty.clone(),
@@ -436,7 +498,12 @@ fn type_block(
                 };
 
                 if let Some(ty) = ty {
-                    if !expr.coerce_to(ty, source) {
+                    let Some(ty) =
+                        realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, ty)
+                    else {
+                        continue;
+                    };
+                    if !expr.coerce_to(&ty, source) {
                         diagnostics.push(Diagnostic::CantCoerceType {
                             range: ident.clone(),
                             from: expr.ty.clone(),
@@ -616,6 +683,29 @@ fn type_block(
     }
 }
 
+fn realize_custom_ty<'a>(
+    structs: &HashMap<&'a str, StructDecl>,
+    unions: &HashMap<&'a str, StructDecl>,
+    diagnostics: &mut Vec<Diagnostic>,
+    source: &str,
+    ty: &Type,
+) -> Option<Type> {
+    if let Type::Custom(ident) = ty {
+        if structs.contains_key(&source[ident.clone()]) {
+            Some(Type::Struct(ident.clone()))
+        } else if unions.contains_key(&source[ident.clone()]) {
+            Some(Type::Union(ident.clone()))
+        } else {
+            diagnostics.push(Diagnostic::NoTypeNamed {
+                range: ident.clone(),
+            });
+            None
+        }
+    } else {
+        Some(ty.clone())
+    }
+}
+
 fn type_expr(
     ast: &ParsedFile,
     scope: &mut Scope,
@@ -629,7 +719,7 @@ fn type_expr(
             ty: Type::UnsizedInt,
         },
         ExprKind::CharLiteral(range) => {
-            let c = source[range.clone()].chars().next().unwrap();
+            let c = source[range.clone()].chars().nth(1).unwrap();
             if !c.is_ascii() {
                 diagnostics.push(Diagnostic::NonASCIIChar {
                     range: range.clone(),
@@ -737,7 +827,9 @@ fn type_expr(
                             } => {}
                             Type::Void => unreachable!(),
                             Type::Struct(_) => {}
+                            Type::Union(_) => {}
                             Type::Array(_, _) => {}
+                            Type::Custom(_) => unreachable!(),
                         }
 
                         typed_args.push(expr);
@@ -860,12 +952,59 @@ fn type_expr(
             }
         }
         ExprKind::StructLiteral { ident, fields } => {
-            let Some(decl) = ast.structs.get(&source[ident.clone()]) else {
+            let decl;
+            let u;
+            if let Some(d) = ast.structs.get(&source[ident.clone()]) {
+                decl = d;
+                u = false;
+            } else if let Some(d) = ast.unions.get(&source[ident.clone()]) {
+                decl = d;
+                u = true;
+            } else {
                 diagnostics.push(Diagnostic::NoTypeNamed {
                     range: ident.clone(),
                 });
                 return None;
             };
+
+            if u {
+                if fields.len() != 1 {
+                    diagnostics.push(Diagnostic::ExpectedSingleVariant {
+                        range: ident.clone(),
+                        variants: decl.fields.clone(),
+                    });
+                    return None;
+                }
+                let Some(field) = decl
+                    .fields
+                    .iter()
+                    .find(|f| &source[f.ident.clone()] == &source[fields[0].0.clone()])
+                else {
+                    diagnostics.push(Diagnostic::NoVariantNamed {
+                        range: fields[0].0.clone(),
+                        variants: decl.fields.clone(),
+                    });
+                    return None;
+                };
+
+                let expr = &fields[0].1;
+                let range = expr.span.clone();
+                let mut expr = type_expr(ast, scope, expr, diagnostics, source)?;
+                if !expr.coerce_to(&field.ty, source) {
+                    diagnostics.push(Diagnostic::CantCoerceType {
+                        range,
+                        from: expr.ty.clone(),
+                        to: field.ty.clone(),
+                    });
+                    return None;
+                }
+                return Some(TypedExpr {
+                    kind: TypedExprKind::UnionLiteral {
+                        expr: Box::new(expr),
+                    },
+                    ty: Type::Union(ident.clone()),
+                });
+            }
 
             let mut typed_fields = Vec::new();
             let mut err = false;
@@ -873,6 +1012,7 @@ fn type_expr(
                 let Some(field) = decl.fields.get(i) else {
                     diagnostics.push(Diagnostic::NoFieldNamed {
                         range: ident.clone(),
+                        fields: decl.fields.clone(),
                     });
                     err = true;
                     continue;
@@ -942,30 +1082,61 @@ fn type_expr(
             let range = expr.span.clone();
             let expr = type_expr(ast, scope, expr, diagnostics, source)?;
 
-            let Type::Struct(ident) = &expr.ty else {
-                diagnostics.push(Diagnostic::NotAStruct { range });
-                return None;
+            // let Type::Struct(ident) = &expr.ty else {
+            //     diagnostics.push(Diagnostic::NotAStructOrUnion { range });
+            //     return None;
+            // };
+
+            let decl;
+            let u;
+            match &expr.ty {
+                Type::Struct(ident) => {
+                    decl = ast.structs.get(&source[ident.clone()]).unwrap();
+                    u = false;
+                }
+                Type::Union(ident) => {
+                    decl = ast.unions.get(&source[ident.clone()]).unwrap();
+                    u = true;
+                }
+                _ => {
+                    diagnostics.push(Diagnostic::NotAStructOrUnion { range });
+                    return None;
+                }
             };
 
-            let decl = ast.structs.get(&source[ident.clone()])?;
             let Some(field) = decl
                 .fields
                 .iter()
                 .find(|f| &source[f.ident.clone()] == &source[member.clone()])
             else {
-                diagnostics.push(Diagnostic::NoFieldNamed {
-                    range: member.clone(),
-                });
+                if u {
+                    diagnostics.push(Diagnostic::NoVariantNamed {
+                        range: member.clone(),
+                        variants: decl.fields.clone(),
+                    });
+                } else {
+                    diagnostics.push(Diagnostic::NoFieldNamed {
+                        range: member.clone(),
+                        fields: decl.fields.clone(),
+                    });
+                }
                 return None;
             };
 
             let place = expr_to_place(range, expr, diagnostics)?;
 
-            TypedExpr {
-                kind: TypedExprKind::Field {
+            let kind = if u {
+                TypedExprKind::Variant {
+                    place: Box::new(place),
+                }
+            } else {
+                TypedExprKind::Field {
                     place: Box::new(place),
                     field: member.clone(),
-                },
+                }
+            };
+            TypedExpr {
+                kind,
                 ty: field.ty.clone(),
             }
         }
@@ -1351,6 +1522,10 @@ fn expr_to_place(
         },
         TypedExprKind::Field { place, field } => Place {
             kind: PlaceKind::Field(place, field),
+            ty: expr.ty.clone(),
+        },
+        TypedExprKind::Variant { place } => Place {
+            kind: place.kind,
             ty: expr.ty.clone(),
         },
         TypedExprKind::IndexPtr { ptr, index } => Place {

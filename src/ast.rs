@@ -12,6 +12,7 @@ pub struct Span<T> {
 pub struct ParsedFile<'a> {
     pub functions: HashMap<&'a str, FnDecl>,
     pub structs: HashMap<&'a str, StructDecl>,
+    pub unions: HashMap<&'a str, StructDecl>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -62,7 +63,9 @@ pub enum Type {
     },
     Boolean,
     Void,
+    Custom(Range<usize>),
     Struct(Range<usize>),
+    Union(Range<usize>),
     Array(Box<Type>, usize),
 }
 
@@ -107,6 +110,7 @@ impl Type {
                 *variadic == *variadic2 && return_ty.eq(ret2, source)
             }
             (Struct(l), Struct(r)) => &source[l.clone()] == &source[r.clone()],
+            (Union(l), Union(r)) => &source[l.clone()] == &source[r.clone()],
             (Array(ty, len), Array(ty2, len2)) => *len == *len2 && ty.eq(ty2, source),
             _ => false,
         }
@@ -148,7 +152,7 @@ impl Type {
     }
 
     pub fn is_scalar(&self) -> bool {
-        !matches!(self, Type::Struct(_) | Type::Array(_, _))
+        !matches!(self, Type::Struct(_) | Type::Union(_) | Type::Array(_, _))
     }
 }
 

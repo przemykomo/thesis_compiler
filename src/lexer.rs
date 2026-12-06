@@ -54,6 +54,8 @@ pub enum Token {
     Struct,
     #[token("as")]
     As,
+    #[token("union")]
+    Union,
 
     #[token(";")]
     Semicolon,
@@ -170,6 +172,7 @@ impl Display for Token {
             Token::Continue => "continue",
             Token::Struct => "struct",
             Token::As => "as",
+            Token::Union => "union",
             Token::Semicolon => ";",
             Token::Comma => ",",
             Token::CharLit => "a char literal",

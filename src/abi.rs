@@ -64,6 +64,7 @@ fn create_abi_info(
     context: LLVMContextRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
 ) -> FnABIInfo {
     unsafe {
@@ -71,7 +72,7 @@ fn create_abi_info(
             int_registers: 6,
             ssa_registers: 8,
         };
-        let ret_abi_info = classify(context, source, structs, data_layout, return_ty);
+        let ret_abi_info = classify(context, source, structs, unions, data_layout, return_ty);
         if let Piece {
             class: X64Class::CLASS_MEMORY,
             ..
@@ -90,6 +91,7 @@ fn create_abi_info(
                     context,
                     source,
                     structs,
+                    unions,
                     data_layout,
                     &arg.ty,
                     &mut available_registers,
@@ -100,7 +102,7 @@ fn create_abi_info(
         let mut params: Vec<LLVMTypeRef> = Vec::new();
         let mut attributes: Vec<(LLVMAttributeRef, u32)> = Vec::new();
         let retval = if return_ty.is_scalar() {
-            lower::to_llvm_type(context, return_ty, source, structs)
+            lower::to_llvm_type(context, return_ty, source, structs, unions, data_layout)
         } else {
             if ret_abi_info.single_piece {
                 let piece = ret_abi_info.pieces[0];
@@ -112,7 +114,14 @@ fn create_abi_info(
                         let attr = LLVMCreateTypeAttribute(
                             context,
                             LLVMGetEnumAttributeKindForName(c"sret".as_ptr(), 4),
-                            lower::to_llvm_type(context, return_ty, source, structs),
+                            lower::to_llvm_type(
+                                context,
+                                return_ty,
+                                source,
+                                structs,
+                                unions,
+                                data_layout,
+                            ),
                         );
                         // Params are 1 indexed
                         attributes.push((attr, 1));
@@ -158,7 +167,14 @@ fn create_abi_info(
 
         for (abi, arg) in args_abi_info.iter().zip(args) {
             if arg.ty.is_scalar() {
-                params.push(lower::to_llvm_type(context, &arg.ty, source, structs));
+                params.push(lower::to_llvm_type(
+                    context,
+                    &arg.ty,
+                    source,
+                    structs,
+                    unions,
+                    data_layout,
+                ));
                 continue;
             }
             if abi.single_piece {
@@ -170,7 +186,14 @@ fn create_abi_info(
                         let attr = LLVMCreateTypeAttribute(
                             context,
                             LLVMGetEnumAttributeKindForName(c"byval".as_ptr(), 5),
-                            lower::to_llvm_type(context, &arg.ty, source, structs),
+                            lower::to_llvm_type(
+                                context,
+                                &arg.ty,
+                                source,
+                                structs,
+                                unions,
+                                data_layout,
+                            ),
                         );
                         // Params are 1 indexed
                         attributes.push((attr, params.len() as u32));
@@ -231,11 +254,12 @@ fn classify_parameter(
     context: LLVMContextRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
     ty: &Type,
     available_registers: &mut Registers,
 ) -> ABIArgInfo {
-    let mut ret = classify(context, source, structs, data_layout, ty);
+    let mut ret = classify(context, source, structs, unions, data_layout, ty);
 
     let mut needed_regs = Registers {
         int_registers: 0,
@@ -274,11 +298,21 @@ fn classify(
     context: LLVMContextRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
     ty: &Type,
 ) -> ABIArgInfo {
     let mut pieces = [Piece::new(X64Class::CLASS_NO_CLASS); 2];
-    let num = classify_merge(context, source, structs, data_layout, ty, &mut pieces, 0);
+    let num = classify_merge(
+        context,
+        source,
+        structs,
+        unions,
+        data_layout,
+        ty,
+        &mut pieces,
+        0,
+    );
     if num == 0 {
         pieces[0].class = X64Class::CLASS_MEMORY;
     }
@@ -296,6 +330,7 @@ fn classify_merge(
     context: LLVMContextRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
     ty: &Type,
     pieces: &mut [Piece; 2],
@@ -303,7 +338,7 @@ fn classify_merge(
 ) -> usize {
     use Type::*;
     match ty {
-        UnsizedInt | UnsizedFloat => unreachable!(),
+        UnsizedInt | UnsizedFloat | Custom(_) => unreachable!(),
         Void => 1,
         I8
         | U8
@@ -360,75 +395,33 @@ fn classify_merge(
             };
             1
         }
-        Struct(ident) => unsafe {
-            // https://github.com/gcc-mirror/gcc/blob/HEAD@%7B2021-05-05%7D/gcc/config/i386/i386.c#L2080
-            let llvm_type = lower::to_llvm_type(context, ty, source, structs);
-            let bytes = LLVMABISizeOfType(data_layout, llvm_type) as usize;
-
-            // When size > 16 bytes, if the first one isn't
-            // X86_64_SSE_CLASS or any other ones aren't
-            // X86_64_SSEUP_CLASS, everything should be passed in
-            // memory.
-            // Since I don't use SSEUP, I always pass such structs by memory.
-            if bytes > 16 {
-                return 0;
-            }
-
-            assert!(bytes > 0, "TODO: zero-sized structs");
-
-            let mut subpieces = [Piece::new(X64Class::CLASS_NO_CLASS); 2];
-
-            const UNITS_PER_WORD: usize = 8;
-            let words = (bytes + byte_offset + UNITS_PER_WORD - 1) / UNITS_PER_WORD;
-
-            let s = structs.get(&source[ident.clone()]).unwrap();
-
-            for (i, field) in s.fields.iter().enumerate() {
-                let offset = LLVMOffsetOfElement(data_layout, llvm_type, i as u32) as usize;
-
-                let byte_offset = byte_offset + offset;
-                // We get the remainder here since we consider the offset inside the word
-                let num = classify_merge(
-                    context,
-                    source,
-                    structs,
-                    data_layout,
-                    &field.ty,
-                    &mut subpieces,
-                    byte_offset % 8,
-                );
-
-                if num == 0 {
-                    return 0;
-                }
-
-                let pos = byte_offset / 8;
-                let mut i = 0;
-                while i < num && (i + pos) < words {
-                    let subpiece = &subpieces[i];
-                    let piece = &mut pieces[i + pos];
-                    piece.vec = (piece.vec || subpiece.vec)
-                        && piece.class == X64Class::CLASS_SSE
-                        && subpiece.class == X64Class::CLASS_SSE;
-                    piece.class = merge_classes(subpiece.class, piece.class);
-                    piece.meaningful_bits = piece.meaningful_bits.max(subpiece.meaningful_bits);
-                    i += 1;
-                }
-            }
-
-            // Final merger cleanup
-            for i in 0..words {
-                // If one class is MEMORY, everything should be passed in memory.
-                if pieces[i].class == X64Class::CLASS_MEMORY {
-                    return 0;
-                }
-            }
-
-            words
-        },
+        Struct(ident) => classify_merge_struct_union(
+            context,
+            source,
+            structs,
+            unions,
+            data_layout,
+            ty,
+            pieces,
+            byte_offset,
+            ident,
+            false,
+        ),
+        Union(ident) => classify_merge_struct_union(
+            context,
+            source,
+            structs,
+            unions,
+            data_layout,
+            ty,
+            pieces,
+            byte_offset,
+            ident,
+            true,
+        ),
         Array(ty, len) => unsafe {
             // Similar to struct
-            let llvm_ty = lower::to_llvm_type(context, ty, source, structs);
+            let llvm_ty = lower::to_llvm_type(context, ty, source, structs, unions, data_layout);
             let stride = LLVMABISizeOfType(data_layout, llvm_ty) as usize;
             let bytes = *len * stride;
 
@@ -450,6 +443,7 @@ fn classify_merge(
                     context,
                     source,
                     structs,
+                    unions,
                     data_layout,
                     ty,
                     &mut subpieces,
@@ -482,6 +476,95 @@ fn classify_merge(
 
             words
         },
+    }
+}
+
+fn classify_merge_struct_union(
+    context: *mut llvm_sys::LLVMContext,
+    source: &str,
+    structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
+    data_layout: *mut llvm_sys::target::LLVMOpaqueTargetData,
+    ty: &Type,
+    pieces: &mut [Piece; 2],
+    byte_offset: usize,
+    ident: &std::ops::Range<usize>,
+    union: bool,
+) -> usize {
+    unsafe {
+        // https://github.com/gcc-mirror/gcc/blob/HEAD@%7B2021-05-05%7D/gcc/config/i386/i386.c#L2080
+        let llvm_type = lower::to_llvm_type(context, ty, source, structs, unions, data_layout);
+        let bytes = LLVMABISizeOfType(data_layout, llvm_type) as usize;
+
+        // When size > 16 bytes, if the first one isn't
+        // X86_64_SSE_CLASS or any other ones aren't
+        // X86_64_SSEUP_CLASS, everything should be passed in
+        // memory.
+        // Since I don't use SSEUP, I always pass such structs by memory.
+        if bytes > 16 {
+            return 0;
+        }
+
+        assert!(bytes > 0, "TODO: zero-sized structs");
+
+        let mut subpieces = [Piece::new(X64Class::CLASS_NO_CLASS); 2];
+
+        const UNITS_PER_WORD: usize = 8;
+        let words = (bytes + byte_offset + UNITS_PER_WORD - 1) / UNITS_PER_WORD;
+
+        let s = if union {
+            unions.get(&source[ident.clone()]).unwrap()
+        } else {
+            structs.get(&source[ident.clone()]).unwrap()
+        };
+
+        for (i, field) in s.fields.iter().enumerate() {
+            let offset = if union {
+                0
+            } else {
+                LLVMOffsetOfElement(data_layout, llvm_type, i as u32) as usize
+            };
+
+            let byte_offset = byte_offset + offset;
+            // We get the remainder here since we consider the offset inside the word
+            let num = classify_merge(
+                context,
+                source,
+                structs,
+                unions,
+                data_layout,
+                &field.ty,
+                &mut subpieces,
+                byte_offset % 8,
+            );
+
+            if num == 0 {
+                return 0;
+            }
+
+            let pos = byte_offset / 8;
+            let mut i = 0;
+            while i < num && (i + pos) < words {
+                let subpiece = &subpieces[i];
+                let piece = &mut pieces[i + pos];
+                piece.vec = (piece.vec || subpiece.vec)
+                    && piece.class == X64Class::CLASS_SSE
+                    && subpiece.class == X64Class::CLASS_SSE;
+                piece.class = merge_classes(subpiece.class, piece.class);
+                piece.meaningful_bits = piece.meaningful_bits.max(subpiece.meaningful_bits);
+                i += 1;
+            }
+        }
+
+        // Final merger cleanup
+        for i in 0..words {
+            // If one class is MEMORY, everything should be passed in memory.
+            if pieces[i].class == X64Class::CLASS_MEMORY {
+                return 0;
+            }
+        }
+
+        words
     }
 }
 
@@ -521,6 +604,7 @@ pub fn add_fn_decl(
     module: LLVMModuleRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
     decl: &TypedFn,
 ) -> (LLVMValueRef, FnABIInfo) {
@@ -532,6 +616,7 @@ pub fn add_fn_decl(
             context,
             source,
             structs,
+            unions,
             data_layout,
         );
 
@@ -554,6 +639,8 @@ pub fn add_fn_prologue(
     vars: &mut Vec<Variable>,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
+    data_layout: LLVMTargetDataRef,
 ) {
     unsafe {
         let mut ir_param = 0;
@@ -583,7 +670,7 @@ pub fn add_fn_prologue(
             let ptr = entry_alloca(
                 context,
                 fn_ref,
-                lower::to_llvm_type(context, &arg.ty, source, structs),
+                lower::to_llvm_type(context, &arg.ty, source, structs, unions, data_layout),
                 CString::new(source[arg.ident.clone()].to_owned())
                     .unwrap()
                     .as_ptr(),
@@ -682,7 +769,14 @@ pub fn add_fn_prologue(
             let ptr = entry_alloca(
                 context,
                 fn_ref,
-                lower::to_llvm_type(context, var.ty.as_ref().unwrap(), source, structs),
+                lower::to_llvm_type(
+                    context,
+                    var.ty.as_ref().unwrap(),
+                    source,
+                    structs,
+                    unions,
+                    data_layout,
+                ),
                 CString::new(source[var.ident.clone()].to_owned())
                     .unwrap()
                     .as_ptr(),
@@ -727,6 +821,7 @@ pub fn lower_ret(
     fn_ref: LLVMValueRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     fn_abi_info: &FnABIInfo,
     data_layout: LLVMTargetDataRef,
 ) {
@@ -744,6 +839,7 @@ pub fn lower_ret(
             fn_ref,
             source,
             structs,
+            unions,
             data_layout,
         );
         if expr.ty.is_scalar() {
@@ -759,7 +855,7 @@ pub fn lower_ret(
             LLVMBuildRetVoid(builder);
             return;
         }
-        let src_type = lower::to_llvm_type(context, &expr.ty, source, structs);
+        let src_type = lower::to_llvm_type(context, &expr.ty, source, structs, unions, data_layout);
 
         let src = entry_alloca(context, fn_ref, src_type, c"retval".as_ptr());
         let dst_type = LLVMGetReturnType(LLVMGlobalGetValueType(fn_ref));
@@ -792,6 +888,7 @@ pub fn call(
     caller_fn_ref: LLVMValueRef,
     source: &str,
     structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
 ) -> LLVMValueRef {
     unsafe {
@@ -811,6 +908,7 @@ pub fn call(
             context,
             source,
             structs,
+            unions,
             data_layout,
         );
 
@@ -830,6 +928,7 @@ pub fn call(
                 context,
                 source,
                 structs,
+                unions,
                 data_layout,
             )
         } else {
@@ -843,7 +942,7 @@ pub fn call(
         LLVMGetParamTypes(used_abi_info.llvm_ty, param_types.as_mut_ptr());
         param_types.set_len(param_types_count);
 
-        let mut args_ptr: Vec<LLVMValueRef> = Vec::new();
+        let mut args_vals: Vec<LLVMValueRef> = Vec::new();
         let ret_ptr = if return_ty.is_scalar() {
             None
         } else {
@@ -855,10 +954,10 @@ pub fn call(
                 let dst = entry_alloca(
                     context,
                     caller_fn_ref,
-                    lower::to_llvm_type(context, return_ty, source, structs),
+                    lower::to_llvm_type(context, return_ty, source, structs, unions, data_layout),
                     c"ret".as_ptr(),
                 );
-                args_ptr.push(dst);
+                args_vals.push(dst);
                 Some(dst)
             } else {
                 None
@@ -875,25 +974,34 @@ pub fn call(
                 caller_fn_ref,
                 source,
                 structs,
+                unions,
                 data_layout,
             );
             if expr.ty.is_scalar() {
-                args_ptr.push(val);
+                args_vals.push(val);
                 continue;
             }
 
             if abi.single_piece {
-                match abi.pieces[0].class {
+                let piece = abi.pieces[0];
+                match piece.class {
                     X64Class::CLASS_NO_CLASS => {}
                     X64Class::CLASS_MEMORY => {
                         let alloca = entry_alloca(
                             context,
                             caller_fn_ref,
-                            lower::to_llvm_type(context, &expr.ty, source, structs),
+                            lower::to_llvm_type(
+                                context,
+                                &expr.ty,
+                                source,
+                                structs,
+                                unions,
+                                data_layout,
+                            ),
                             c"arg".as_ptr(),
                         );
                         LLVMBuildStore(builder, val, alloca);
-                        args_ptr.push(alloca);
+                        args_vals.push(alloca);
                     }
                     X64Class::CLASS_INTEGER => {
                         // Since the argument isn't a scalar, I probably always have to reinterpret
@@ -909,7 +1017,14 @@ pub fn call(
                         let alloca = entry_alloca(
                             context,
                             caller_fn_ref,
-                            lower::to_llvm_type(context, &expr.ty, source, structs),
+                            lower::to_llvm_type(
+                                context,
+                                &expr.ty,
+                                source,
+                                structs,
+                                unions,
+                                data_layout,
+                            ),
                             c"arg".as_ptr(),
                         );
                         LLVMBuildStore(builder, val, alloca);
@@ -919,31 +1034,41 @@ pub fn call(
                             alloca,
                             c"arg_i64".as_ptr(),
                         );
-                        args_ptr.push(val);
+                        args_vals.push(val);
                     }
                     X64Class::CLASS_SSE => {
                         // args_ptr.push(val);
                         let alloca = entry_alloca(
                             context,
                             caller_fn_ref,
-                            lower::to_llvm_type(context, &expr.ty, source, structs),
+                            lower::to_llvm_type(
+                                context,
+                                &expr.ty,
+                                source,
+                                structs,
+                                unions,
+                                data_layout,
+                            ),
                             c"arg".as_ptr(),
                         );
                         LLVMBuildStore(builder, val, alloca);
-                        let val = LLVMBuildLoad2(
-                            builder,
-                            LLVMVectorType(LLVMFloatTypeInContext(context), 2),
-                            alloca,
-                            c"arg_fvec".as_ptr(),
-                        );
-                        args_ptr.push(val);
+                        let t = if piece.vec {
+                            let f = LLVMFloatTypeInContext(context);
+                            LLVMVectorType(f, 2)
+                        } else if piece.meaningful_bits == 32 {
+                            LLVMFloatTypeInContext(context)
+                        } else {
+                            LLVMDoubleTypeInContext(context)
+                        };
+                        let val = LLVMBuildLoad2(builder, t, alloca, c"arg".as_ptr());
+                        args_vals.push(val);
                     }
                 }
             } else {
                 let alloca = entry_alloca(
                     context,
                     caller_fn_ref,
-                    lower::to_llvm_type(context, &expr.ty, source, structs),
+                    lower::to_llvm_type(context, &expr.ty, source, structs, unions, data_layout),
                     c"arg".as_ptr(),
                 );
                 LLVMBuildStore(builder, val, alloca);
@@ -955,7 +1080,8 @@ pub fn call(
                     let mut index = LLVMConstInt(LLVMInt32TypeInContext(context), word as u64, 0);
                     let ptr =
                         LLVMBuildGEP2(builder, word_type, alloca, &mut index, 1, c"gep".as_ptr());
-                    match abi.pieces[word].class {
+                    let piece = abi.pieces[word];
+                    match piece.class {
                         X64Class::CLASS_NO_CLASS | X64Class::CLASS_MEMORY => {
                             unreachable!()
                         }
@@ -963,10 +1089,8 @@ pub fn call(
                             // IR param is always i64, but I might need to store less
                             // bits. TODO: Possibly just change the IR param type
                             // itllvmgen instead of extending here.
-                            let meaningful_bits_type = LLVMIntTypeInContext(
-                                context,
-                                abi.pieces[word].meaningful_bits as u32,
-                            );
+                            let meaningful_bits_type =
+                                LLVMIntTypeInContext(context, piece.meaningful_bits as u32);
                             let val = LLVMBuildLoad2(
                                 builder,
                                 meaningful_bits_type,
@@ -979,18 +1103,27 @@ pub fn call(
                                 LLVMInt64TypeInContext(context),
                                 c"extB".as_ptr(),
                             );
-                            args_ptr.push(ext);
+                            args_vals.push(ext);
                         }
                         X64Class::CLASS_SSE => {
-                            // let p = LLVMGetParam(fn_ptr, args_ptr.len() as u32);
-                            // let ty = LLVMTypeOf(p);
-                            let val = LLVMBuildLoad2(
-                                builder,
-                                param_types[args_ptr.len()],
-                                ptr,
-                                c"float_val".as_ptr(),
-                            );
-                            args_ptr.push(val);
+                            // let val = LLVMBuildLoad2(
+                            //     builder,
+                            //     param_types[args_vals.len()],
+                            //     ptr,
+                            //     c"float_val".as_ptr(),
+                            // );
+                            // args_vals.push(val);
+
+                            let t = if piece.vec {
+                                let f = LLVMFloatTypeInContext(context);
+                                LLVMVectorType(f, 2)
+                            } else if piece.meaningful_bits == 32 {
+                                LLVMFloatTypeInContext(context)
+                            } else {
+                                LLVMDoubleTypeInContext(context)
+                            };
+                            let val = LLVMBuildLoad2(builder, t, ptr, c"arg".as_ptr());
+                            args_vals.push(val);
                         }
                     }
                 }
@@ -1002,8 +1135,8 @@ pub fn call(
                 builder,
                 fn_abi_info.llvm_ty,
                 fn_ptr,
-                args_ptr.as_mut_ptr(),
-                args_ptr.len() as u32,
+                args_vals.as_mut_ptr(),
+                args_vals.len() as u32,
                 c"".as_ptr(),
             )
         } else if let Some(dst) = ret_ptr {
@@ -1011,13 +1144,13 @@ pub fn call(
                 builder,
                 fn_abi_info.llvm_ty,
                 fn_ptr,
-                args_ptr.as_mut_ptr(),
-                args_ptr.len() as u32,
+                args_vals.as_mut_ptr(),
+                args_vals.len() as u32,
                 c"".as_ptr(),
             );
             LLVMBuildLoad2(
                 builder,
-                lower::to_llvm_type(context, return_ty, source, structs),
+                lower::to_llvm_type(context, return_ty, source, structs, unions, data_layout),
                 dst,
                 c"call_retval".as_ptr(),
             )
@@ -1026,15 +1159,16 @@ pub fn call(
                 builder,
                 fn_abi_info.llvm_ty,
                 fn_ptr,
-                args_ptr.as_mut_ptr(),
-                args_ptr.len() as u32,
+                args_vals.as_mut_ptr(),
+                args_vals.len() as u32,
                 c"".as_ptr(),
             );
 
             // Clang casts it by doing memcpy so
             let src_type = LLVMGetReturnType(fn_abi_info.llvm_ty);
             let src = entry_alloca(context, caller_fn_ref, src_type, c"callval.coerce".as_ptr());
-            let dst_type = lower::to_llvm_type(context, return_ty, source, structs);
+            let dst_type =
+                lower::to_llvm_type(context, return_ty, source, structs, unions, data_layout);
             let dst = entry_alloca(context, caller_fn_ref, dst_type, c"callval".as_ptr());
 
             LLVMBuildStore(builder, call_val, src);
@@ -1049,7 +1183,7 @@ pub fn call(
 
             LLVMBuildLoad2(
                 builder,
-                lower::to_llvm_type(context, return_ty, source, structs),
+                lower::to_llvm_type(context, return_ty, source, structs, unions, data_layout),
                 dst,
                 c"call_retval".as_ptr(),
             )

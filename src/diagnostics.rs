@@ -74,6 +74,7 @@ pub enum Diagnostic {
     },
     NoFieldNamed {
         range: Range<usize>,
+        fields: Vec<FieldDecl>,
     },
     ExpectedField {
         expected: Range<usize>,
@@ -102,7 +103,7 @@ pub enum Diagnostic {
         from: Type,
         to: Type,
     },
-    NotAStruct {
+    NotAStructOrUnion {
         range: Range<usize>,
     },
     NotAnLValue {
@@ -129,6 +130,14 @@ pub enum Diagnostic {
     },
     ZeroSized {
         range: Range<usize>,
+    },
+    ExpectedSingleVariant {
+        range: Range<usize>,
+        variants: Vec<FieldDecl>,
+    },
+    NoVariantNamed {
+        range: Range<usize>,
+        variants: Vec<FieldDecl>,
     },
 }
 
@@ -242,8 +251,15 @@ pub fn print_diagnostics(diagnostics: &[Diagnostic], lines: &[usize], source: &s
             NoVariableOrFunction { range } => {
                 d("No variable or function", range, lines, source);
             }
-            NoFieldNamed { range } => {
+            NoFieldNamed { range, fields } => {
                 d("No field named", range, lines, source);
+                print!("Available fields: ");
+                for f in fields {
+                    print!("{}: ", &source[f.ident.clone()]);
+                    print_type(&f.ty, source);
+                    print!(", ");
+                }
+                println!();
             }
             ExpectedField { expected, got } => {
                 d("Expected field", expected, lines, source);
@@ -287,8 +303,8 @@ pub fn print_diagnostics(diagnostics: &[Diagnostic], lines: &[usize], source: &s
                 print_type(to, source);
                 println!();
             }
-            NotAStruct { range } => {
-                d("Not a struct", range, lines, source);
+            NotAStructOrUnion { range } => {
+                d("Not a struct or a union", range, lines, source);
             }
             NotAnLValue { range } => {
                 d("Not an lvalue", range, lines, source);
@@ -331,6 +347,31 @@ pub fn print_diagnostics(diagnostics: &[Diagnostic], lines: &[usize], source: &s
             ZeroSized { range } => {
                 d("Zero sized types are not supported", range, lines, source);
             }
+            ExpectedSingleVariant { range, variants } => {
+                d(
+                    "Union literals require one variant to be provided",
+                    range,
+                    lines,
+                    source,
+                );
+                print!("Available variants: ");
+                for v in variants {
+                    print!("{}: ", &source[v.ident.clone()]);
+                    print_type(&v.ty, source);
+                    print!(", ");
+                }
+                println!();
+            }
+            NoVariantNamed { range, variants } => {
+                d("No union variant", range, lines, source);
+                print!("Available variants: ");
+                for v in variants {
+                    print!("{}: ", &source[v.ident.clone()]);
+                    print_type(&v.ty, source);
+                    print!(", ");
+                }
+                println!();
+            }
         }
     }
 }
@@ -372,7 +413,9 @@ pub fn print_type(ty: &Type, source: &str) {
         }
         Type::Boolean => print!("bool"),
         Type::Void => print!("void"),
-        Type::Struct(range) => print!("{}", &source[range.clone()]),
+        Type::Custom(range) | Type::Struct(range) | Type::Union(range) => {
+            print!("{}", &source[range.clone()])
+        }
         Type::Array(ty, len) => {
             print!("[");
             print_type(ty, source);

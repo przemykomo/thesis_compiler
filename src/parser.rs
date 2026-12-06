@@ -3,13 +3,14 @@ use std::{collections::HashMap, iter::Peekable, ops::Range, slice::Iter};
 use crate::{ast::*, diagnostics::Diagnostic, lexer::Token};
 
 type TokenIter<'t, 'a> = &'t mut Peekable<Iter<'a, (Token, Range<usize>)>>;
-const ITEMS_FIRST: [Token; 2] = [Token::Fn, Token::Struct];
+const ITEMS_FIRST: [Token; 3] = [Token::Fn, Token::Struct, Token::Union];
 const FN_BODY_FIRST: [Token; 2] = [Token::Semicolon, Token::LBrace];
 
 pub fn parse_tokens<'a>(tokens: Vec<(Token, Range<usize>)>, source: &'a str) -> ParsedFile<'a> {
     let mut ast = ParsedFile {
         functions: HashMap::new(),
         structs: HashMap::new(),
+        unions: HashMap::new(),
         diagnostics: Vec::new(),
     };
 
@@ -30,7 +31,8 @@ fn parse_item<'a>(ast: &mut ParsedFile<'a>, tokens: TokenIter, source: &'a str) 
     let token = tokens.next().unwrap();
     match token.0 {
         Token::Fn => parse_fn(ast, tokens, source)?,
-        Token::Struct => parse_struct(ast, tokens, source)?,
+        Token::Struct => parse_struct_union(ast, tokens, source, false)?,
+        Token::Union => parse_struct_union(ast, tokens, source, true)?,
         // TODO error productions for C-style functions here
         _ => {
             ast.diagnostics.push(Diagnostic::UnexpectedToken {
@@ -79,12 +81,22 @@ fn expect(
     None
 }
 
-fn parse_struct<'a>(ast: &mut ParsedFile<'a>, tokens: TokenIter, source: &'a str) -> Option<()> {
+fn parse_struct_union<'a>(
+    ast: &mut ParsedFile<'a>,
+    tokens: TokenIter,
+    source: &'a str,
+    union: bool,
+) -> Option<()> {
     let ident = expect(Token::Ident, ast, tokens)?;
     expect(Token::LBrace, ast, tokens)?;
     let fields = parse_field_decl_list(ast, tokens, Token::RBrace, source)?;
+    let map = if union {
+        &mut ast.unions
+    } else {
+        &mut ast.structs
+    };
 
-    if let Some(old) = ast.structs.insert(
+    if let Some(old) = map.insert(
         &source[ident.1.clone()],
         StructDecl {
             ident: ident.1.clone(),
@@ -179,7 +191,7 @@ fn parse_type(
 ) -> Option<(Type, Range<usize>)> {
     let token = tokens.next()?;
     let ty = match token.0 {
-        Token::Ident => Type::Struct(token.1.clone()),
+        Token::Ident => Type::Custom(token.1.clone()),
         Token::Void => Type::Void,
         Token::I8 => Type::I8,
         Token::U8 => Type::U8,
