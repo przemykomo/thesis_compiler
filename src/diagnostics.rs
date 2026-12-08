@@ -41,6 +41,12 @@ pub enum Diagnostic {
     InvalidArrayLen {
         range: Range<usize>,
     },
+    EmptyUnion {
+        range: Range<usize>,
+    },
+    EmptyStruct {
+        range: Range<usize>,
+    },
 
     NoTypeNamed {
         range: Range<usize>,
@@ -222,6 +228,22 @@ pub fn print_diagnostics(diagnostics: &[Diagnostic], lines: &[usize], source: &s
             InvalidArrayLen { range } => {
                 d(
                     "Array length must be an unsigned integer",
+                    range,
+                    lines,
+                    source,
+                );
+            }
+            EmptyUnion { range } => {
+                d(
+                    "Union declaration requires at least one variant",
+                    range,
+                    lines,
+                    source,
+                );
+            }
+            EmptyStruct { range } => {
+                d(
+                    "Struct declaration requires at least one field",
                     range,
                     lines,
                     source,

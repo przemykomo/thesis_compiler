@@ -89,7 +89,18 @@ fn parse_struct_union<'a>(
 ) -> Option<()> {
     let ident = expect(Token::Ident, ast, tokens)?;
     expect(Token::LBrace, ast, tokens)?;
-    let fields = parse_field_decl_list(ast, tokens, Token::RBrace, source)?;
+    let fields = parse_field_decl_list(ast, tokens, source)?;
+    if fields.is_empty() {
+        if union {
+            ast.diagnostics.push(Diagnostic::EmptyUnion {
+                range: ident.1.clone(),
+            });
+        } else {
+            ast.diagnostics.push(Diagnostic::EmptyStruct {
+                range: ident.1.clone(),
+            });
+        }
+    }
     let map = if union {
         &mut ast.unions
     } else {
@@ -150,18 +161,17 @@ fn parse_fn_args(
 fn parse_field_decl_list(
     ast: &mut ParsedFile<'_>,
     tokens: TokenIter,
-    end: Token,
     source: &str,
 ) -> Option<Vec<FieldDecl>> {
     let mut fields = Vec::new();
-    while tokens.peek()?.0 != end {
+    while tokens.peek()?.0 != Token::RBrace {
         if let Some(field) = parse_field_decl(ast, tokens, source) {
             fields.push(field);
         } else {
-            skip_to(tokens, &[Token::Comma, end])?;
+            skip_to(tokens, &[Token::Comma, Token::RBrace])?;
         }
 
-        if tokens.peek()?.0 == end {
+        if tokens.peek()?.0 == Token::RBrace {
             break;
         }
 
