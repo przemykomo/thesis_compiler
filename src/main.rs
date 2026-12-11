@@ -76,7 +76,7 @@ fn main() {
     }
 
     if let Some(exec_file) = exec_file {
-        let mut cmd = Command::new("gcc");
+        let mut cmd = Command::new("cc");
         cmd.args([&object_file, "-o", &exec_file]);
 
         for mut lib in args.l {
@@ -121,7 +121,7 @@ pub fn compile(object_file: &str, source: &str, opt: u8) -> Result<(), Vec<Diagn
     let (context, machine, module) = lower_to_llvm(typed_ast, &source, opt);
 
     unsafe {
-        llvm_sys::core::LLVMDumpModule(module);
+        // llvm_sys::core::LLVMDumpModule(module);
 
         let mut err_string = ::core::ptr::null_mut();
         let ret = LLVMTargetMachineEmitToFile(

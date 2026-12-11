@@ -14,7 +14,7 @@ mod tests {
         source: &str,
     ) -> Result<(), Vec<Diagnostic>> {
         compile(object_file, source, 0)?;
-        Command::new("gcc")
+        Command::new("cc")
             .args([object_file, "-o", exec_file])
             .status()
             .expect("Couldn't link the executable.");
@@ -115,6 +115,30 @@ mod tests {
     }
 
     #[test]
+    fn var_out_of_scope() {
+        assert!(
+            compile(
+                "out.o",
+                r#"
+            fn printf(format: *char, ...);
+
+            fn main() -> i32 {
+                if false {
+                    let a = 5;
+                }
+
+                printf("%d\n", a);
+
+                return 0;
+            }
+        "#,
+                0
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn invalid_type() {
         assert!(
             compile(
@@ -194,12 +218,12 @@ mod tests {
         )
         .unwrap();
 
-        let mut gcc = Command::new("gcc")
+        let mut cc = Command::new("cc")
             .args(["-o", "/tmp/c.o", "-xc", "-c", "-"])
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
-        gcc.stdin
+        cc.stdin
             .take()
             .unwrap()
             .write_all(
@@ -224,9 +248,9 @@ mod tests {
                 .as_bytes(),
             )
             .unwrap();
-        gcc.wait().unwrap();
+        cc.wait().unwrap();
 
-        Command::new("gcc")
+        Command::new("cc")
             .args(["out.o", "/tmp/c.o", "-o", "out"])
             .status()
             .expect("Couldn't link the executable.");
@@ -264,12 +288,12 @@ mod tests {
         )
         .unwrap();
 
-        let mut gcc = Command::new("gcc")
+        let mut cc = Command::new("cc")
             .args(["-o", "/tmp/c.o", "-xc", "-c", "-"])
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
-        gcc.stdin
+        cc.stdin
             .take()
             .unwrap()
             .write_all(
@@ -298,9 +322,9 @@ mod tests {
                 .as_bytes(),
             )
             .unwrap();
-        gcc.wait().unwrap();
+        cc.wait().unwrap();
 
-        Command::new("gcc")
+        Command::new("cc")
             .args(["out.o", "/tmp/c.o", "-o", "out"])
             .status()
             .expect("Couldn't link the executable.");

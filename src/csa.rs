@@ -451,6 +451,7 @@ fn type_block(
     let mut statements = Vec::new();
     let mut sometimes_returns = false;
     let mut always_returns = false;
+    let visible_vars_old_len = scope.visible_vars.len();
 
     for statement in block {
         match statement {
@@ -671,6 +672,7 @@ fn type_block(
         }
     }
 
+    scope.visible_vars.truncate(visible_vars_old_len);
     TypedBlock {
         statements,
         return_actuality: if always_returns {
@@ -741,7 +743,9 @@ fn type_expr(
         },
         ExprKind::StringLiteral(s) => TypedExpr {
             kind: TypedExprKind::StringLiteral(s.clone()), //TODO remove clone
-            ty: Type::Pointer(Box::new(Type::Char)),
+            ty: Type::Pointer(Box::new(Type::Char)), //TODO in C it's an array which gets implicitly
+                                                     //cast to a pointer, I could make it an array
+                                                     //as well
         },
         ExprKind::Call { lhs, args } => {
             let range = expr.span.clone();
