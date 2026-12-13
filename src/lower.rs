@@ -1255,36 +1255,69 @@ pub fn to_llvm_type(
             Void => LLVMVoidTypeInContext(context),
             Struct(ident) => {
                 let decl = structs.get(&source[ident.clone()]).unwrap();
-
-                let mut fields: Vec<LLVMTypeRef> = decl
-                    .fields
-                    .iter()
-                    .map(|f| to_llvm_type(context, &f.ty, source, structs, unions, data_layout))
-                    .collect();
-
-                LLVMStructTypeInContext(context, fields.as_mut_ptr(), fields.len() as u32, 0)
+                struct_to_llvm_ty(context, source, structs, unions, data_layout, decl)
             }
             Union(ident) => {
                 let decl = unions.get(&source[ident.clone()]).unwrap();
-
-                let f = decl
-                    .fields
-                    .iter()
-                    .max_by_key(|f| {
-                        LLVMABISizeOfType(
-                            data_layout,
-                            to_llvm_type(context, &f.ty, source, structs, unions, data_layout),
-                        )
-                    })
-                    .unwrap();
-
-                to_llvm_type(context, &f.ty, source, structs, unions, data_layout)
+                union_to_llvm_ty(context, source, structs, unions, data_layout, decl)
             }
             Array(ty, len) => LLVMArrayType2(
                 to_llvm_type(context, ty, source, structs, unions, data_layout),
                 *len as u64,
             ),
-            Custom(_) => unreachable!(),
+            Custom(ident) => {
+                //TODO Should clean this up so that Custom doesn't reach it here, quick fix for now
+
+                if let Some(decl) = structs.get(&source[ident.clone()]) {
+                    struct_to_llvm_ty(context, source, structs, unions, data_layout, decl)
+                } else {
+                    let decl = unions.get(&source[ident.clone()]).unwrap();
+                    union_to_llvm_ty(context, source, structs, unions, data_layout, decl)
+                }
+            }
         }
+    }
+}
+
+fn struct_to_llvm_ty(
+    context: *mut llvm_sys::LLVMContext,
+    source: &str,
+    structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
+    data_layout: *mut LLVMOpaqueTargetData,
+    decl: &StructDecl,
+) -> *mut llvm_sys::LLVMType {
+    unsafe {
+        let mut fields: Vec<LLVMTypeRef> = decl
+            .fields
+            .iter()
+            .map(|f| to_llvm_type(context, &f.ty, source, structs, unions, data_layout))
+            .collect();
+
+        LLVMStructTypeInContext(context, fields.as_mut_ptr(), fields.len() as u32, 0)
+    }
+}
+
+fn union_to_llvm_ty(
+    context: *mut llvm_sys::LLVMContext,
+    source: &str,
+    structs: &HashMap<&str, StructDecl>,
+    unions: &HashMap<&str, StructDecl>,
+    data_layout: *mut LLVMOpaqueTargetData,
+    decl: &StructDecl,
+) -> *mut llvm_sys::LLVMType {
+    unsafe {
+        let f = decl
+            .fields
+            .iter()
+            .max_by_key(|f| {
+                LLVMABISizeOfType(
+                    data_layout,
+                    to_llvm_type(context, &f.ty, source, structs, unions, data_layout),
+                )
+            })
+            .unwrap();
+
+        to_llvm_type(context, &f.ty, source, structs, unions, data_layout)
     }
 }

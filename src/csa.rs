@@ -247,13 +247,13 @@ pub struct Scope {
 
 impl Scope {
     pub fn insert(&mut self, var: Variable) {
-        let id = self.visible_vars.len();
+        let id = self.vars.len();
         self.vars.push(var);
         self.visible_vars.push(id);
     }
 
     pub fn find(&self, ident: Range<usize>, source: &str) -> Option<usize> {
-        for visible in &self.visible_vars {
+        for visible in self.visible_vars.iter().rev() {
             if &source[self.vars[*visible].ident.clone()] == &source[ident.clone()] {
                 return Some(*visible);
             }
@@ -265,12 +265,23 @@ impl Scope {
 
 pub fn perform_csa<'a>(mut ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a> {
     let mut diagnostics = Vec::new();
-    // Ensure that there is no recursive structs, as these have infinite size
-    for (_, decl) in &ast.structs {
-        check_recursive_structs(&ast, decl, &mut Vec::new(), source, &mut diagnostics);
-    }
+    //
+    // for (_, decl) in &mut ast.structs {
+    //     for field in &mut decl.fields {
+    //         if let Some(ty) = realize_custom_ty(
+    //             &ast.structs,
+    //             &ast.unions,
+    //             &mut diagnostics,
+    //             source,
+    //             &field.ty,
+    //         ) {
+    //             field.ty = ty;
+    //         } else {
+    //             field.ty = Type::Void;
+    //         }
+    //     }
+    // }
 
-    let mut functions = HashMap::new();
     for (_, decl) in &mut ast.functions {
         for arg in &mut decl.args {
             if let Some(ty) =
@@ -295,6 +306,12 @@ pub fn perform_csa<'a>(mut ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a>
         }
     }
 
+    // Ensure that there is no recursive structs, as these have infinite size
+    for (_, decl) in &ast.structs {
+        check_recursive_structs(&ast, decl, &mut Vec::new(), source, &mut diagnostics);
+    }
+
+    let mut functions = HashMap::new();
     for (_, decl) in &ast.functions {
         let typed_fn = type_fn(decl, &ast, &mut diagnostics, source);
         functions.insert(&source[typed_fn.ident.clone()], typed_fn);
@@ -310,6 +327,7 @@ pub fn perform_csa<'a>(mut ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a>
     typed
 }
 
+//TODO check for a struct.union.struct
 fn check_recursive_structs<'a>(
     ast: &'a ParsedFile,
     decl: &'a StructDecl,
@@ -319,35 +337,11 @@ fn check_recursive_structs<'a>(
 ) {
     stack.push(decl);
     for field in &decl.fields {
-        let mut tmp = &field.ty;
-        while let Type::Pointer(ty) = tmp {
-            if let Type::Custom(ref ident) = **ty {
-                if !ast.structs.contains_key(&source[ident.clone()])
-                    && !ast.unions.contains_key(&source[ident.clone()])
-                {
-                    diagnostics.push(Diagnostic::NoTypeNamed {
-                        range: ident.clone(),
-                    });
-                }
-                break;
-            };
-            tmp = ty;
-        }
-
         let Type::Struct(ident) = &field.ty else {
             continue;
         };
 
-        let Some(field_decl) = ast
-            .structs
-            .get(&source[ident.clone()])
-            .or_else(|| ast.unions.get(&source[ident.clone()]))
-        else {
-            diagnostics.push(Diagnostic::NoTypeNamed {
-                range: ident.clone(),
-            });
-            continue;
-        };
+        let field_decl = ast.structs.get(&source[ident.clone()]).unwrap();
 
         if stack
             .iter()
@@ -463,6 +457,7 @@ fn type_block(
                             diagnostics.push(Diagnostic::MissingVariableType {
                                 range: ident.clone(),
                             });
+
                             scope.insert(Variable {
                                 ident: ident.clone(),
                                 ty: None,
@@ -704,6 +699,20 @@ fn realize_custom_ty<'a>(
             None
         }
     } else {
+        let mut tmp = ty;
+        while let Type::Pointer(ty) = tmp {
+            if let Type::Custom(ref ident) = **ty {
+                if !structs.contains_key(&source[ident.clone()])
+                    && !unions.contains_key(&source[ident.clone()])
+                {
+                    diagnostics.push(Diagnostic::NoTypeNamed {
+                        range: ident.clone(),
+                    });
+                }
+                break;
+            };
+            tmp = ty;
+        }
         Some(ty.clone())
     }
 }
@@ -994,11 +1003,13 @@ fn type_expr(
                 let expr = &fields[0].1;
                 let range = expr.span.clone();
                 let mut expr = type_expr(ast, scope, expr, diagnostics, source)?;
-                if !expr.coerce_to(&field.ty, source) {
+                let field_ty =
+                    realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, &field.ty)?;
+                if !expr.coerce_to(&field_ty, source) {
                     diagnostics.push(Diagnostic::CantCoerceType {
                         range,
                         from: expr.ty.clone(),
-                        to: field.ty.clone(),
+                        to: field_ty,
                     });
                     return None;
                 }
@@ -1033,11 +1044,20 @@ fn type_expr(
 
                 let range = expr.span.clone();
                 if let Some(mut expr) = type_expr(ast, scope, expr, diagnostics, source) {
-                    if !expr.coerce_to(&field.ty, source) {
+                    let Some(field_ty) = realize_custom_ty(
+                        &ast.structs,
+                        &ast.unions,
+                        diagnostics,
+                        source,
+                        &field.ty,
+                    ) else {
+                        continue;
+                    };
+                    if !expr.coerce_to(&field_ty, source) {
                         diagnostics.push(Diagnostic::CantCoerceType {
                             range,
                             from: expr.ty.clone(),
-                            to: field.ty.clone(),
+                            to: field_ty,
                         });
                     } else {
                         typed_fields.push(expr);
@@ -1139,10 +1159,10 @@ fn type_expr(
                     field: member.clone(),
                 }
             };
-            TypedExpr {
-                kind,
-                ty: field.ty.clone(),
-            }
+
+            let field_ty =
+                realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, &field.ty)?;
+            TypedExpr { kind, ty: field_ty }
         }
         ExprKind::Index { expr, index } => {
             let ptr = type_expr(ast, scope, expr, diagnostics, source);
