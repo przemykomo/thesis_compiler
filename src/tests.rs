@@ -45,7 +45,7 @@ mod tests {
             "out.o",
             "out",
             r#"
-            fn printf(format: *char, ...);
+            fn printf(format: *char, ...) -> i32;
             fn main() -> i32 {
                 printf("Hello world\r\n\t\"\'\\");
                 return 0;
@@ -120,7 +120,7 @@ mod tests {
             compile(
                 "out.o",
                 r#"
-            fn printf(format: *char, ...);
+            fn printf(format: *char, ...) -> i32;
 
             fn main() -> i32 {
                 if false {
@@ -207,7 +207,7 @@ mod tests {
                 d: i64
             }
             fn process(s: Small, a: i32) -> Large;
-            fn printf(format: *char, ...);
+            fn printf(format: *char, ...) -> i32;
             fn main() -> i32 {
                 let l = process(Small {a: 1, b: 2}, 3);
                 printf("%d, %.2f, %d, %d", l.a, l.b, l.c, l.d);
@@ -339,7 +339,7 @@ mod tests {
             "out.o",
             "out",
             r#"
-                fn printf(format: *char, ...);
+                fn printf(format: *char, ...) -> i32;
                 fn strcpy(dst: *char, src: *char) -> *char;
 
                 fn func(a: [i32; 3]) -> [i32; 3] {
