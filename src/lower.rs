@@ -110,23 +110,21 @@ pub fn lower_to_llvm(
                     data_layout,
                 );
 
-                for statement in &body.statements {
-                    lower_statement(
-                        statement,
-                        context,
-                        module,
-                        builder,
-                        &mut vars,
-                        fn_ref,
-                        &abi_info,
-                        source,
-                        &mut label,
-                        None,
-                        &typed_ast.structs,
-                        &typed_ast.unions,
-                        data_layout,
-                    );
-                }
+                lower_statements(
+                    &body.statements,
+                    context,
+                    module,
+                    builder,
+                    &mut vars,
+                    fn_ref,
+                    &abi_info,
+                    source,
+                    &mut label,
+                    None,
+                    &typed_ast.structs,
+                    &typed_ast.unions,
+                    data_layout,
+                );
                 // if LLVMVerifyFunction(fn_ref, LLVMVerifierFailureAction::LLVMPrintMessageAction)
                 //     == 1
                 // {
@@ -156,8 +154,8 @@ struct LoopCtx {
     end_block: LLVMBasicBlockRef,
 }
 
-fn lower_statement(
-    statement: &TypedStatement,
+fn lower_statements(
+    statements: &[TypedStatement],
     context: LLVMContextRef,
     module: LLVMModuleRef,
     builder: LLVMBuilderRef,
@@ -170,17 +168,38 @@ fn lower_statement(
     structs: &HashMap<&str, StructDecl>,
     unions: &HashMap<&str, StructDecl>,
     data_layout: LLVMTargetDataRef,
-) {
+) -> bool {
     unsafe {
-        match &statement {
-            TypedStatement::Let { ident, expr } => {
-                if let Some(expr) = expr {
-                    let ptr = vars
-                        .iter()
-                        .find(|v| &source[v.ident.clone()] == &source[ident.clone()])
-                        .unwrap()
-                        .ptr;
-                    let value = lower_expr(
+        for statement in statements {
+            match &statement {
+                TypedStatement::Let { ident, expr } => {
+                    if let Some(expr) = expr {
+                        let ptr = vars
+                            .iter()
+                            .find(|v| &source[v.ident.clone()] == &source[ident.clone()])
+                            .unwrap()
+                            .ptr;
+                        let value = lower_expr(
+                            expr,
+                            context,
+                            module,
+                            builder,
+                            vars,
+                            fn_ref,
+                            source,
+                            structs,
+                            unions,
+                            data_layout,
+                        );
+                        LLVMBuildStore(builder, value, ptr);
+                    }
+                }
+                TypedStatement::If {
+                    expr,
+                    body,
+                    else_body,
+                } => {
+                    let condition = lower_expr(
                         expr,
                         context,
                         module,
@@ -192,56 +211,35 @@ fn lower_statement(
                         unions,
                         data_layout,
                     );
-                    LLVMBuildStore(builder, value, ptr);
-                }
-            }
-            TypedStatement::If {
-                expr,
-                body,
-                else_body,
-            } => {
-                let condition = lower_expr(
-                    expr,
-                    context,
-                    module,
-                    builder,
-                    vars,
-                    fn_ref,
-                    source,
-                    structs,
-                    unions,
-                    data_layout,
-                );
-                let then_block = LLVMCreateBasicBlockInContext(
-                    context,
-                    CString::new(format!("if.then{}", *label)).unwrap().as_ptr(),
-                );
+                    let then_block = LLVMCreateBasicBlockInContext(
+                        context,
+                        CString::new(format!("if.then{}", *label)).unwrap().as_ptr(),
+                    );
 
-                let else_block = LLVMCreateBasicBlockInContext(
-                    context,
-                    CString::new(format!("if.else{}", *label)).unwrap().as_ptr(),
-                );
+                    let else_block = LLVMCreateBasicBlockInContext(
+                        context,
+                        CString::new(format!("if.else{}", *label)).unwrap().as_ptr(),
+                    );
 
-                let end_block = LLVMCreateBasicBlockInContext(
-                    context,
-                    CString::new(format!("if.end{}", *label)).unwrap().as_ptr(),
-                );
+                    let end_block = LLVMCreateBasicBlockInContext(
+                        context,
+                        CString::new(format!("if.end{}", *label)).unwrap().as_ptr(),
+                    );
 
-                *label += 1;
+                    *label += 1;
 
-                let br_block = if else_body.is_some() {
-                    else_block
-                } else {
-                    end_block
-                };
+                    let br_block = if else_body.is_some() {
+                        else_block
+                    } else {
+                        end_block
+                    };
 
-                LLVMBuildCondBr(builder, condition, then_block, br_block);
+                    LLVMBuildCondBr(builder, condition, then_block, br_block);
 
-                LLVMAppendExistingBasicBlock(fn_ref, then_block);
-                LLVMPositionBuilderAtEnd(builder, then_block);
-                for statement in &body.statements {
-                    lower_statement(
-                        statement,
+                    LLVMAppendExistingBasicBlock(fn_ref, then_block);
+                    LLVMPositionBuilderAtEnd(builder, then_block);
+                    let terminated = lower_statements(
+                        &body.statements,
                         context,
                         module,
                         builder,
@@ -255,20 +253,18 @@ fn lower_statement(
                         unions,
                         data_layout,
                     );
-                }
 
-                if body.return_actuality != BlockReturnActuality::AlwaysReturns {
-                    LLVMBuildBr(builder, end_block);
-                }
+                    if body.return_actuality != BlockReturnActuality::AlwaysReturns && !terminated {
+                        LLVMBuildBr(builder, end_block);
+                    }
 
-                let mut else_always_returns = false;
+                    let mut else_always_returns = false;
 
-                if let Some(else_body) = else_body {
-                    LLVMAppendExistingBasicBlock(fn_ref, else_block);
-                    LLVMPositionBuilderAtEnd(builder, else_block);
-                    for statement in &else_body.statements {
-                        lower_statement(
-                            statement,
+                    if let Some(else_body) = else_body {
+                        LLVMAppendExistingBasicBlock(fn_ref, else_block);
+                        LLVMPositionBuilderAtEnd(builder, else_block);
+                        let terminated = lower_statements(
+                            &else_body.statements,
                             context,
                             module,
                             builder,
@@ -282,69 +278,69 @@ fn lower_statement(
                             unions,
                             data_layout,
                         );
+                        if else_body.return_actuality == BlockReturnActuality::AlwaysReturns
+                            && !terminated
+                        {
+                            else_always_returns = true;
+                        } else {
+                            LLVMBuildBr(builder, end_block);
+                        }
                     }
-                    if else_body.return_actuality == BlockReturnActuality::AlwaysReturns {
-                        else_always_returns = true;
-                    } else {
-                        LLVMBuildBr(builder, end_block);
+
+                    if body.return_actuality != BlockReturnActuality::AlwaysReturns
+                        || !else_always_returns
+                    {
+                        LLVMAppendExistingBasicBlock(fn_ref, end_block);
+                        LLVMPositionBuilderAtEnd(builder, end_block);
                     }
                 }
+                TypedStatement::While { expr, body } => {
+                    let cond_block = LLVMCreateBasicBlockInContext(
+                        context,
+                        CString::new(format!("while.cond{}", *label))
+                            .unwrap()
+                            .as_ptr(),
+                    );
 
-                if body.return_actuality != BlockReturnActuality::AlwaysReturns
-                    || !else_always_returns
-                {
-                    LLVMAppendExistingBasicBlock(fn_ref, end_block);
-                    LLVMPositionBuilderAtEnd(builder, end_block);
-                }
-            }
-            TypedStatement::While { expr, body } => {
-                let cond_block = LLVMCreateBasicBlockInContext(
-                    context,
-                    CString::new(format!("while.cond{}", *label))
-                        .unwrap()
-                        .as_ptr(),
-                );
+                    let body_block = LLVMCreateBasicBlockInContext(
+                        context,
+                        CString::new(format!("while.body{}", *label))
+                            .unwrap()
+                            .as_ptr(),
+                    );
 
-                let body_block = LLVMCreateBasicBlockInContext(
-                    context,
-                    CString::new(format!("while.body{}", *label))
-                        .unwrap()
-                        .as_ptr(),
-                );
+                    let end_block = LLVMCreateBasicBlockInContext(
+                        context,
+                        CString::new(format!("while.end{}", *label))
+                            .unwrap()
+                            .as_ptr(),
+                    );
 
-                let end_block = LLVMCreateBasicBlockInContext(
-                    context,
-                    CString::new(format!("while.end{}", *label))
-                        .unwrap()
-                        .as_ptr(),
-                );
+                    *label += 1;
 
-                *label += 1;
+                    LLVMBuildBr(builder, cond_block);
 
-                LLVMBuildBr(builder, cond_block);
+                    LLVMAppendExistingBasicBlock(fn_ref, cond_block);
+                    LLVMPositionBuilderAtEnd(builder, cond_block);
+                    let condition = lower_expr(
+                        expr,
+                        context,
+                        module,
+                        builder,
+                        vars,
+                        fn_ref,
+                        source,
+                        structs,
+                        unions,
+                        data_layout,
+                    );
+                    LLVMBuildCondBr(builder, condition, body_block, end_block);
 
-                LLVMAppendExistingBasicBlock(fn_ref, cond_block);
-                LLVMPositionBuilderAtEnd(builder, cond_block);
-                let condition = lower_expr(
-                    expr,
-                    context,
-                    module,
-                    builder,
-                    vars,
-                    fn_ref,
-                    source,
-                    structs,
-                    unions,
-                    data_layout,
-                );
-                LLVMBuildCondBr(builder, condition, body_block, end_block);
+                    LLVMAppendExistingBasicBlock(fn_ref, body_block);
+                    LLVMPositionBuilderAtEnd(builder, body_block);
 
-                LLVMAppendExistingBasicBlock(fn_ref, body_block);
-                LLVMPositionBuilderAtEnd(builder, body_block);
-
-                for statement in &body.statements {
-                    lower_statement(
-                        statement,
+                    let terminated = lower_statements(
+                        &body.statements,
                         context,
                         module,
                         builder,
@@ -361,50 +357,57 @@ fn lower_statement(
                         unions,
                         data_layout,
                     );
+
+                    // Probably would never happen in practice, but unconditional break/continue in
+                    // a loop shouldn't cause a verification error.
+                    if !terminated {
+                        LLVMBuildBr(builder, cond_block);
+                    }
+
+                    LLVMAppendExistingBasicBlock(fn_ref, end_block);
+                    LLVMPositionBuilderAtEnd(builder, end_block);
                 }
-
-                LLVMBuildBr(builder, cond_block);
-
-                LLVMAppendExistingBasicBlock(fn_ref, end_block);
-                LLVMPositionBuilderAtEnd(builder, end_block);
-            }
-            TypedStatement::Return(expr) => {
-                lower_ret(
-                    expr,
-                    context,
-                    module,
-                    builder,
-                    vars,
-                    fn_ref,
-                    source,
-                    structs,
-                    unions,
-                    abi_info,
-                    data_layout,
-                );
-            }
-            TypedStatement::Break => {
-                LLVMBuildBr(builder, loop_ctx.unwrap().end_block);
-            }
-            TypedStatement::Continue => {
-                LLVMBuildBr(builder, loop_ctx.unwrap().cond_block);
-            }
-            TypedStatement::Expr(expr) => {
-                lower_expr(
-                    expr,
-                    context,
-                    module,
-                    builder,
-                    vars,
-                    fn_ref,
-                    source,
-                    structs,
-                    unions,
-                    data_layout,
-                );
+                TypedStatement::Return(expr) => {
+                    lower_ret(
+                        expr,
+                        context,
+                        module,
+                        builder,
+                        vars,
+                        fn_ref,
+                        source,
+                        structs,
+                        unions,
+                        abi_info,
+                        data_layout,
+                    );
+                }
+                TypedStatement::Break => {
+                    LLVMBuildBr(builder, loop_ctx.unwrap().end_block);
+                    return true;
+                }
+                TypedStatement::Continue => {
+                    LLVMBuildBr(builder, loop_ctx.unwrap().cond_block);
+                    return true;
+                }
+                TypedStatement::Expr(expr) => {
+                    lower_expr(
+                        expr,
+                        context,
+                        module,
+                        builder,
+                        vars,
+                        fn_ref,
+                        source,
+                        structs,
+                        unions,
+                        data_layout,
+                    );
+                }
             }
         }
     }
+    false
 }
 
 pub fn lower_expr(
