@@ -1,0 +1,21 @@
+fn printf(format: *char, ...) -> i32;
+
+fn main() -> i32 {
+    let i: i32 = 0;
+
+    while i < 10 {
+        i += 1;
+
+        if i == 3 {
+            continue;
+        }
+
+        if i == 8 {
+            break;
+        }
+
+        printf("%d\n", i);
+    }
+
+    return 0;
+}
