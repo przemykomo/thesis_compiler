@@ -31,8 +31,8 @@ struct Args {
     input: String,
 
     /// Output file
-    #[arg(short, long)]
-    output: String,
+    #[arg(short, long, required_unless_present = "emit_llvm")]
+    output: Option<String>,
 
     /// Link libraries, passed to the linker
     #[arg(short)]
@@ -41,28 +41,35 @@ struct Args {
     /// Optimization level, passed to LLVM
     #[arg(short = 'O', default_value_t = 2, value_parser = clap::value_parser!(u8).range(0..=3))]
     opt: u8,
+
+    /// Dump LLVM module, skip compilation
+    #[arg(long = "emit-llvm")]
+    emit_llvm: bool,
 }
 
 fn main() {
     let args = Args::parse();
-    let link = !args.output.ends_with(".o");
+    let link = args.output.as_ref().map_or(false, |o| !o.ends_with(".o"));
 
     let source_file = args.input;
     let mut object_file;
     let exec_file;
     if link {
-        object_file = args.output.clone();
+        object_file = args.output.clone().unwrap();
         object_file.push_str(".o");
-        exec_file = Some(args.output);
+        exec_file = Some(args.output.unwrap());
+    } else if args.emit_llvm {
+        object_file = "".to_owned();
+        exec_file = None;
     } else {
-        object_file = args.output;
+        object_file = args.output.unwrap();
         exec_file = None;
     };
 
     let source =
         fs::read_to_string(&source_file).expect("Should have been able to read the source file.");
 
-    if let Err(diagnostics) = compile(&object_file, &source, args.opt) {
+    if let Err(diagnostics) = compile(&object_file, &source, args.opt, args.emit_llvm) {
         let mut lines = vec![0];
         lines.extend(
             source
@@ -88,7 +95,12 @@ fn main() {
     }
 }
 
-pub fn compile(object_file: &str, source: &str, opt: u8) -> Result<(), Vec<Diagnostic>> {
+pub fn compile(
+    object_file: &str,
+    source: &str,
+    opt: u8,
+    emit_llvm: bool,
+) -> Result<(), Vec<Diagnostic>> {
     let lex = Token::lexer(&source).spanned();
 
     let mut tokens = Vec::new();
@@ -121,22 +133,23 @@ pub fn compile(object_file: &str, source: &str, opt: u8) -> Result<(), Vec<Diagn
     let (context, machine, module) = lower_to_llvm(typed_ast, &source, opt);
 
     unsafe {
-        // llvm_sys::core::LLVMDumpModule(module);
+        if emit_llvm {
+            llvm_sys::core::LLVMDumpModule(module);
+        } else {
+            let mut err_string = ::core::ptr::null_mut();
+            let ret = LLVMTargetMachineEmitToFile(
+                machine,
+                module,
+                CString::new(object_file).unwrap().as_ptr(),
+                LLVMCodeGenFileType::LLVMObjectFile,
+                &mut err_string,
+            );
 
-        let mut err_string = ::core::ptr::null_mut();
-        let ret = LLVMTargetMachineEmitToFile(
-            machine,
-            module,
-            CString::new(object_file).unwrap().as_ptr(),
-            LLVMCodeGenFileType::LLVMObjectFile,
-            &mut err_string,
-        );
-
-        if ret == 1 {
-            panic!("emit object file");
-            // panic!("{}", LLVMString::new(err_string));
+            if ret == 1 {
+                panic!("emit object file");
+                // panic!("{}", LLVMString::new(err_string));
+            }
         }
-
         LLVMContextDispose(context);
     }
 
