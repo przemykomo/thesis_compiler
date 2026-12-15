@@ -30,13 +30,14 @@ Use the `-i` flag to provide a source file to be compiled, and the `-o` flag to 
 If the output file name ends with `.o`, linking is skipped.
 Otherwise, an installed C compiler is used as a linker, to properly link with libc.
 ```
-Usage: compiler [OPTIONS] --input <INPUT> --output <OUTPUT>
+Usage: compiler [OPTIONS] --input <INPUT>
 
 Options:
   -i, --input <INPUT>    Input file
   -o, --output <OUTPUT>  Output file
   -l <L>                 Link libraries, passed to the linker
   -O <OPT>               Optimization level, passed to LLVM [default: 2]
+      --emit-llvm        Dump LLVM module, skip compilation
   -h, --help             Print help
   -V, --version          Print version
 ```
