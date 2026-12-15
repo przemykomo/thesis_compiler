@@ -17,7 +17,7 @@ done
 echo Clang, no headers comparison:
 time bash -c '
 for i in {1..100}; do
-    clang raylib_mouse.c -c -O0
+    clang raylib_mouse_no_headers.c -c -O0
 done
 '
 
@@ -39,7 +39,7 @@ done
 echo Clang, no headers comparison:
 time bash -c '
 for i in {1..100}; do
-    clang raylib_mouse.c -c -O1
+    clang raylib_mouse_no_headers.c -c -O1
 done
 '
 
@@ -61,7 +61,7 @@ done
 echo Clang, no headers comparison:
 time bash -c '
 for i in {1..100}; do
-    clang raylib_mouse.c -c -O2
+    clang raylib_mouse_no_headers.c -c -O2
 done
 '
 
@@ -83,6 +83,6 @@ done
 echo Clang, no headers comparison:
 time bash -c '
 for i in {1..100}; do
-    clang raylib_mouse.c -c -O3
+    clang raylib_mouse_no_headers.c -c -O3
 done
 '
