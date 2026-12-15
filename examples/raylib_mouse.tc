@@ -65,6 +65,7 @@ fn Clamp(value: f32, min: f32, max: f32) -> f32;
 fn logf(x: f32) -> f32;
 fn expf(x: f32) -> f32;
 
+fn printf(fmt: *char, ...) -> i32;
 //------------------------------------------------------------------------------------
 // Program main entry point
 //------------------------------------------------------------------------------------
@@ -109,13 +110,14 @@ fn main() -> i32 {
         // Translate based on mouse right click
         if IsMouseButtonDown(MOUSE_BUTTON_LEFT) {
             let delta = GetMouseDelta();
+            printf("delta: %f, \n", delta.x);
             delta = Vector2Scale(delta, -1.0 / camera.zoom);
             camera.target = Vector2Add(camera.target, delta);
         }
 
         let renderScale = Vector2 { 
-            x: (GetRenderWidth()/GetScreenWidth()) as f32,
-            y: (GetRenderHeight()/GetScreenHeight()) as f32
+            x: (GetRenderWidth() as f32) / (GetScreenWidth() as f32),
+            y: (GetRenderHeight() as f32) / (GetScreenHeight() as f32)
         };
 
         if zoomMode == 0 {
@@ -155,6 +157,7 @@ fn main() -> i32 {
                 // Zoom increment
                 // Uses log scaling to provide consistent zoom speed
                 let delta = GetMouseDelta();
+                printf("delta: %f, \n", delta.x);
                 let scale = 0.005 * delta.x;
                 camera.zoom = Clamp(expf(logf(camera.zoom)+scale), 0.125, 64.0);
             }
