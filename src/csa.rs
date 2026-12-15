@@ -53,7 +53,7 @@ impl BlockReturnActuality {
 #[derive(Debug)]
 pub enum TypedStatement {
     Let {
-        ident: Range<usize>,
+        id: usize,
         expr: Option<TypedExpr>,
     },
     If {
@@ -246,10 +246,11 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub fn insert(&mut self, var: Variable) {
+    pub fn insert(&mut self, var: Variable) -> usize {
         let id = self.vars.len();
         self.vars.push(var);
         self.visible_vars.push(id);
+        id
     }
 
     pub fn find(&self, ident: Range<usize>, source: &str) -> Option<usize> {
@@ -468,14 +469,11 @@ fn type_block(
 
                     let ty = realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, ty);
 
-                    scope.insert(Variable {
+                    let id = scope.insert(Variable {
                         ident: ident.clone(),
                         ty,
                     });
-                    statements.push(TypedStatement::Let {
-                        ident: ident.clone(),
-                        expr: None,
-                    });
+                    statements.push(TypedStatement::Let { id, expr: None });
                     continue;
                 };
 
@@ -493,7 +491,7 @@ fn type_block(
                     continue;
                 };
 
-                if let Some(ty) = ty {
+                let id = if let Some(ty) = ty {
                     let Some(ty) =
                         realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, ty)
                     else {
@@ -509,17 +507,17 @@ fn type_block(
                     scope.insert(Variable {
                         ident: ident.clone(),
                         ty: Some(ty.clone()),
-                    });
+                    })
                 } else {
                     expr.coerce_default();
                     scope.insert(Variable {
                         ident: ident.clone(),
                         ty: Some(expr.ty.clone()),
-                    });
-                }
+                    })
+                };
 
                 statements.push(TypedStatement::Let {
-                    ident: ident.clone(),
+                    id,
                     expr: Some(expr),
                 });
             }

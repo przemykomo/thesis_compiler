@@ -172,13 +172,9 @@ fn lower_statements(
     unsafe {
         for statement in statements {
             match &statement {
-                TypedStatement::Let { ident, expr } => {
+                TypedStatement::Let { id, expr } => {
                     if let Some(expr) = expr {
-                        let ptr = vars
-                            .iter()
-                            .find(|v| &source[v.ident.clone()] == &source[ident.clone()])
-                            .unwrap()
-                            .ptr;
+                        let ptr = vars[*id].ptr;
                         let value = lower_expr(
                             expr,
                             context,
