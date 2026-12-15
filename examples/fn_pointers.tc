@@ -1,0 +1,16 @@
+fn printf(format: *char, ...) -> i32;
+
+fn callback(arg: *char, i: i32) -> i32 {
+    printf("Callback: %s, %d\n", arg, i);
+    return 5;
+}
+
+fn go(c: fn(*char, i32) -> i32, print: fn(*char, ...) -> i32) {
+    let r = c("Hello", 13);
+    print("Returned: %d\n", r);
+}
+
+fn main() -> i32 {
+    go(callback, printf);
+    return 0;
+}

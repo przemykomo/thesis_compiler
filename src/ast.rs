@@ -55,7 +55,6 @@ pub enum Type {
 
     Char,
     Pointer(Box<Type>),
-    //TODO Function pointers
     Fn {
         args: Vec<FieldDecl>,
         variadic: bool,

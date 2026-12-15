@@ -233,6 +233,54 @@ fn parse_type(
             let end = expect(Token::RBracket, ast, tokens)?;
             return Some((Type::Array(Box::new(ty.0), *len), token.1.start..end.1.end));
         }
+        Token::Fn => {
+            expect(Token::LParen, ast, tokens)?;
+
+            let mut args = Vec::new();
+            let mut variadic = false;
+            while tokens.peek()?.0 != Token::RParen {
+                if tokens.peek()?.0 == Token::Ellipsis {
+                    let (_, range) = tokens.next().unwrap();
+                    if tokens.peek()?.0 != Token::RParen {
+                        ast.diagnostics.push(Diagnostic::EllipsisNotLast {
+                            range: range.clone(),
+                        });
+                        skip_to(tokens, &[Token::Comma, Token::RParen])?;
+                    } else {
+                        variadic = true;
+                        break;
+                    }
+                } else if let Some(arg) = parse_type(ast, tokens, source) {
+                    args.push(FieldDecl {
+                        ident: arg.1, // Just using the type as an ident for now
+                        ty: arg.0,
+                    });
+                } else {
+                    skip_to(tokens, &[Token::Comma, Token::RParen])?;
+                }
+
+                if tokens.peek()?.0 == Token::RParen {
+                    break;
+                }
+
+                expect(Token::Comma, ast, tokens);
+            }
+            let mut end = tokens.next()?.1.end;
+
+            let ret = parse_fn_return_type(ast, tokens, source)?;
+            if let Some(range) = ret.1 {
+                end = range.end;
+            }
+
+            return Some((
+                Type::Fn {
+                    args,
+                    variadic,
+                    return_ty: Box::new(ret.0),
+                },
+                token.1.start..end,
+            ));
+        }
         _ => {
             ast.diagnostics.push(Diagnostic::ExpectedType {
                 unexpected: token.0,
@@ -250,7 +298,7 @@ fn parse_fn<'a>(ast: &mut ParsedFile<'a>, tokens: TokenIter, source: &'a str) ->
     expect(Token::LParen, ast, tokens)?;
     let (args, variadic) = parse_fn_args(ast, tokens, source)?;
     let return_ty = match parse_fn_return_type(ast, tokens, source) {
-        Some(r) => r,
+        Some(r) => r.0,
         None => {
             skip_to(tokens, &FN_BODY_FIRST)?;
             Type::Void
@@ -303,13 +351,18 @@ fn parse_fn<'a>(ast: &mut ParsedFile<'a>, tokens: TokenIter, source: &'a str) ->
     Some(())
 }
 
-fn parse_fn_return_type(ast: &mut ParsedFile<'_>, tokens: TokenIter, source: &str) -> Option<Type> {
+fn parse_fn_return_type(
+    ast: &mut ParsedFile<'_>,
+    tokens: TokenIter,
+    source: &str,
+) -> Option<(Type, Option<Range<usize>>)> {
     if tokens.peek()?.0 != Token::Arrow {
-        return Some(Type::Void);
+        return Some((Type::Void, None));
     }
 
     tokens.next();
-    Some(parse_type(ast, tokens, source)?.0)
+    let a = parse_type(ast, tokens, source)?;
+    Some((a.0, Some(a.1)))
 }
 
 fn parse_scope(
