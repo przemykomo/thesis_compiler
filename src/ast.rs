@@ -13,6 +13,7 @@ pub struct ParsedFile<'a> {
     pub functions: HashMap<&'a str, FnDecl>,
     pub structs: HashMap<&'a str, StructDecl>,
     pub unions: HashMap<&'a str, StructDecl>,
+    pub globals: HashMap<&'a str, Global>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -29,6 +30,13 @@ pub struct FnDecl {
     pub args: Vec<FieldDecl>,
     pub variadic: bool,
     pub body: Option<Vec<Statement>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Global {
+    pub ident: Range<usize>,
+    pub ty: Type,
+    pub ext: bool
 }
 
 #[derive(Debug, Clone)]

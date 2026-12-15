@@ -377,4 +377,98 @@ mod tests {
             "0, 2, 3\n1, 2, 3\n0, 2, 3\nHello!\n"
         );
     }
+
+    #[test]
+    fn globals() {
+        compile(
+            "out.o",
+            r#"
+            let global: i32;
+            fn process();
+            fn printf(format: *char, ...) -> i32;
+            fn main() -> i32 {
+                process();
+                printf("%d", global);
+                return 0;
+            }
+        "#,
+            0,
+            false,
+        )
+        .unwrap();
+
+        let mut cc = Command::new("cc")
+            .args(["-o", "/tmp/c.o", "-xc", "-c", "-"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        cc.stdin
+            .take()
+            .unwrap()
+            .write_all(
+                r#"
+                #include <stdint.h>
+                extern int32_t global;
+
+                void process() {
+                    global = 32;
+                }
+                "#
+                .as_bytes(),
+            )
+            .unwrap();
+        cc.wait().unwrap();
+
+        Command::new("cc")
+            .args(["out.o", "/tmp/c.o", "-o", "out"])
+            .status()
+            .expect("Couldn't link the executable.");
+
+        let status = Command::new("./out").output().unwrap();
+        assert_eq!(str::from_utf8(&status.stdout).unwrap(), "32",);
+    }
+
+    #[test]
+    fn globals2() {
+        compile(
+            "out.o",
+            r#"
+            extern global: i32;
+            fn printf(format: *char, ...) -> i32;
+            fn main() -> i32 {
+                printf("%d", global);
+                return 0;
+            }
+        "#,
+            0,
+            false,
+        )
+        .unwrap();
+
+        let mut cc = Command::new("cc")
+            .args(["-o", "/tmp/c.o", "-xc", "-c", "-"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        cc.stdin
+            .take()
+            .unwrap()
+            .write_all(
+                r#"
+                #include <stdint.h>
+                int32_t global = 32;
+                "#
+                .as_bytes(),
+            )
+            .unwrap();
+        cc.wait().unwrap();
+
+        Command::new("cc")
+            .args(["out.o", "/tmp/c.o", "-o", "out"])
+            .status()
+            .expect("Couldn't link the executable.");
+
+        let status = Command::new("./out").output().unwrap();
+        assert_eq!(str::from_utf8(&status.stdout).unwrap(), "32",);
+    }
 }

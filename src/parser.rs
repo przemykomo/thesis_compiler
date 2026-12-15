@@ -3,7 +3,13 @@ use std::{collections::HashMap, iter::Peekable, ops::Range, slice::Iter};
 use crate::{ast::*, diagnostics::Diagnostic, lexer::Token};
 
 type TokenIter<'t, 'a> = &'t mut Peekable<Iter<'a, (Token, Range<usize>)>>;
-const ITEMS_FIRST: [Token; 3] = [Token::Fn, Token::Struct, Token::Union];
+const ITEMS_FIRST: [Token; 5] = [
+    Token::Fn,
+    Token::Struct,
+    Token::Union,
+    Token::Let,
+    Token::Extern,
+];
 const FN_BODY_FIRST: [Token; 2] = [Token::Semicolon, Token::LBrace];
 
 pub fn parse_tokens<'a>(tokens: Vec<(Token, Range<usize>)>, source: &'a str) -> ParsedFile<'a> {
@@ -11,6 +17,7 @@ pub fn parse_tokens<'a>(tokens: Vec<(Token, Range<usize>)>, source: &'a str) -> 
         functions: HashMap::new(),
         structs: HashMap::new(),
         unions: HashMap::new(),
+        globals: HashMap::new(),
         diagnostics: Vec::new(),
     };
 
@@ -33,6 +40,8 @@ fn parse_item<'a>(ast: &mut ParsedFile<'a>, tokens: TokenIter, source: &'a str) 
         Token::Fn => parse_fn(ast, tokens, source)?,
         Token::Struct => parse_struct_union(ast, tokens, source, false)?,
         Token::Union => parse_struct_union(ast, tokens, source, true)?,
+        Token::Extern => parse_global_var(ast, tokens, source, true)?,
+        Token::Let => parse_global_var(ast, tokens, source, false)?,
         // TODO error productions for C-style functions here
         _ => {
             ast.diagnostics.push(Diagnostic::UnexpectedToken {
@@ -81,6 +90,56 @@ fn expect(
     None
 }
 
+fn check_for_duplicate_def<'a>(ast: &mut ParsedFile<'a>, source: &'a str, ident: Range<usize>) {
+    let k = &source[ident.clone()];
+    if let Some(old) = ast.functions.get(k) {
+        ast.diagnostics.push(Diagnostic::DuplicateDefinition {
+            range: ident,
+            old: old.ident.clone(),
+        });
+    } else if let Some(old) = ast.structs.get(k) {
+        ast.diagnostics.push(Diagnostic::DuplicateDefinition {
+            range: ident,
+            old: old.ident.clone(),
+        });
+    } else if let Some(old) = ast.unions.get(k) {
+        ast.diagnostics.push(Diagnostic::DuplicateDefinition {
+            range: ident,
+            old: old.ident.clone(),
+        });
+    } else if let Some(old) = ast.globals.get(k) {
+        ast.diagnostics.push(Diagnostic::DuplicateDefinition {
+            range: ident,
+            old: old.ident.clone(),
+        });
+    }
+}
+
+fn parse_global_var<'a>(
+    ast: &mut ParsedFile<'a>,
+    tokens: TokenIter,
+    source: &'a str,
+    ext: bool,
+) -> Option<()> {
+    let ident = expect(Token::Ident, ast, tokens)?;
+    expect(Token::Colon, ast, tokens)?;
+    let ty = parse_type(ast, tokens, source)?;
+    expect(Token::Semicolon, ast, tokens)?;
+
+    let k = &source[ident.1.clone()];
+    check_for_duplicate_def(ast, source, ident.1.clone());
+    ast.globals.insert(
+        k,
+        Global {
+            ident: ident.1.clone(),
+            ty: ty.0,
+            ext,
+        },
+    );
+
+    Some(())
+}
+
 fn parse_struct_union<'a>(
     ast: &mut ParsedFile<'a>,
     tokens: TokenIter,
@@ -101,24 +160,21 @@ fn parse_struct_union<'a>(
             });
         }
     }
+
+    check_for_duplicate_def(ast, source, ident.1.clone());
     let map = if union {
         &mut ast.unions
     } else {
         &mut ast.structs
     };
 
-    if let Some(old) = map.insert(
+    map.insert(
         &source[ident.1.clone()],
         StructDecl {
             ident: ident.1.clone(),
             fields,
         },
-    ) {
-        ast.diagnostics.push(Diagnostic::DuplicateDefinition {
-            range: ident.1,
-            old: old.ident,
-        });
-    }
+    );
     Some(())
 }
 
@@ -333,7 +389,8 @@ fn parse_fn<'a>(ast: &mut ParsedFile<'a>, tokens: TokenIter, source: &'a str) ->
         });
     }
 
-    if let Some(old) = ast.functions.insert(
+    check_for_duplicate_def(ast, source, ident.1.clone());
+    ast.functions.insert(
         &source[ident.1.clone()],
         FnDecl {
             ident: ident.1.clone(),
@@ -342,12 +399,8 @@ fn parse_fn<'a>(ast: &mut ParsedFile<'a>, tokens: TokenIter, source: &'a str) ->
             variadic,
             body,
         },
-    ) {
-        ast.diagnostics.push(Diagnostic::DuplicateDefinition {
-            range: ident.1,
-            old: old.ident,
-        });
-    }
+    );
+
     Some(())
 }
 

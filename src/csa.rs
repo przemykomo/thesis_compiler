@@ -7,6 +7,7 @@ pub struct TypedAST<'a> {
     pub functions: HashMap<&'a str, TypedFn>,
     pub structs: HashMap<&'a str, StructDecl>,
     pub unions: HashMap<&'a str, StructDecl>,
+    pub globals: HashMap<&'a str, Global>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -200,6 +201,7 @@ pub enum TypedExprKind {
     // Identifier(Range<usize>),
     Variable(usize),
     Function(Range<usize>),
+    Global(Range<usize>),
     Field {
         place: Box<Place>, //TODO: make call().field possible
         field: Range<usize>,
@@ -228,6 +230,7 @@ pub struct Place {
 pub enum PlaceKind {
     Deref(Box<TypedExpr>),
     Variable(usize),
+    Global(Range<usize>),
     IndexPtr(Box<TypedExpr>, Box<TypedExpr>),
     IndexArr(Box<Place>, Box<TypedExpr>),
     Field(Box<Place>, Range<usize>),
@@ -266,22 +269,20 @@ impl Scope {
 
 pub fn perform_csa<'a>(mut ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a> {
     let mut diagnostics = Vec::new();
-    //
-    // for (_, decl) in &mut ast.structs {
-    //     for field in &mut decl.fields {
-    //         if let Some(ty) = realize_custom_ty(
-    //             &ast.structs,
-    //             &ast.unions,
-    //             &mut diagnostics,
-    //             source,
-    //             &field.ty,
-    //         ) {
-    //             field.ty = ty;
-    //         } else {
-    //             field.ty = Type::Void;
-    //         }
-    //     }
-    // }
+
+    for (_, global) in &mut ast.globals {
+        if let Some(ty) = realize_custom_ty(
+            &ast.structs,
+            &ast.unions,
+            &mut diagnostics,
+            source,
+            &global.ty,
+        ) {
+            global.ty = ty;
+        } else {
+            global.ty = Type::Void;
+        }
+    }
 
     for (_, decl) in &mut ast.functions {
         for arg in &mut decl.args {
@@ -322,6 +323,7 @@ pub fn perform_csa<'a>(mut ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a>
         functions,
         structs: ast.structs,
         unions: ast.unions,
+        globals: ast.globals,
         diagnostics,
     };
 
@@ -1093,6 +1095,11 @@ fn type_expr(
                         return_ty: Box::new(function.return_ty.clone()),
                     },
                 }
+            } else if let Some(global) = ast.globals.get(&source[range.clone()]) {
+                TypedExpr {
+                    kind: TypedExprKind::Global(range.clone()),
+                    ty: global.ty.clone(),
+                }
             } else {
                 diagnostics.push(Diagnostic::NoVariableOrFunction {
                     range: range.clone(),
@@ -1540,6 +1547,10 @@ fn expr_to_place(
         },
         TypedExprKind::Variable(var) => Place {
             kind: PlaceKind::Variable(var),
+            ty: expr.ty.clone(),
+        },
+        TypedExprKind::Global(ident) => Place {
+            kind: PlaceKind::Global(ident),
             ty: expr.ty.clone(),
         },
         TypedExprKind::Field { place, field } => Place {

@@ -46,6 +46,8 @@ pub enum Token {
     Fn,
     #[token("let")]
     Let,
+    #[token("extern")]
+    Extern,
     #[token("break")]
     Break,
     #[token("continue")]
@@ -168,6 +170,7 @@ impl Display for Token {
             Token::Return => "return",
             Token::Fn => "fn",
             Token::Let => "let",
+            Token::Extern => "extern",
             Token::Break => "break",
             Token::Continue => "continue",
             Token::Struct => "struct",

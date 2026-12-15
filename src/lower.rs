@@ -71,6 +71,23 @@ pub fn lower_to_llvm(
         LLVMSetDataLayout(module, LLVMCopyStringRepOfTargetData(data_layout));
 
         LLVMSetTarget(module, triple);
+
+        for global in typed_ast.globals.values() {
+            let name = CString::new(source[global.ident.clone()].to_owned()).unwrap();
+            let ty = to_llvm_type(
+                context,
+                &global.ty,
+                source,
+                &typed_ast.structs,
+                &typed_ast.unions,
+                data_layout,
+            );
+            let g = LLVMAddGlobal(module, ty, name.as_ptr());
+            if !global.ext {
+                LLVMSetInitializer(g, LLVMConstNull(ty));
+            }
+        }
+
         let mut label = 0;
 
         let mut declarations = Vec::new();
@@ -974,6 +991,16 @@ pub fn lower_expr(
                     c"variant".as_ptr(),
                 )
             }
+            TypedExprKind::Global(ident) => {
+                let name = CString::new(source[ident.clone()].to_owned()).unwrap();
+                let g = LLVMGetNamedGlobal(module, name.as_ptr());
+                LLVMBuildLoad2(
+                    builder,
+                    to_llvm_type(context, &expr.ty, source, structs, unions, data_layout),
+                    g,
+                    name.as_ptr(),
+                )
+            }
         }
     }
 }
@@ -1086,6 +1113,10 @@ fn lower_place(
             unions,
             data_layout,
         ),
+        PlaceKind::Global(ident) => unsafe {
+            let name = CString::new(source[ident.clone()].to_owned()).unwrap();
+            LLVMGetNamedGlobal(module, name.as_ptr())
+        },
     }
 }
 
