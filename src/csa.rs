@@ -934,7 +934,7 @@ fn type_expr(
 
                     TypedExpr {
                         kind: TypedExprKind::Deref(Box::new(expr)),
-                        ty: *ty,
+                        ty: realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, &ty)?,
                     }
                 }
             }
@@ -1128,7 +1128,10 @@ fn type_expr(
                     u = true;
                 }
                 _ => {
-                    diagnostics.push(Diagnostic::NotAStructOrUnion { range });
+                    diagnostics.push(Diagnostic::NotAStructOrUnion {
+                        range,
+                        ty: expr.ty.clone(),
+                    });
                     return None;
                 }
             };

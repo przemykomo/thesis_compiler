@@ -111,6 +111,7 @@ pub enum Diagnostic {
     },
     NotAStructOrUnion {
         range: Range<usize>,
+        ty: Type
     },
     NotAnLValue {
         range: Range<usize>,
@@ -325,8 +326,11 @@ pub fn print_diagnostics(diagnostics: &[Diagnostic], lines: &[usize], source: &s
                 print_type(to, source);
                 println!();
             }
-            NotAStructOrUnion { range } => {
+            NotAStructOrUnion { range, ty } => {
                 d("Not a struct or a union", range, lines, source);
+                print!("Got ");
+                print_type(ty, source);
+                println!(" instead.");
             }
             NotAnLValue { range } => {
                 d("Not an lvalue", range, lines, source);
