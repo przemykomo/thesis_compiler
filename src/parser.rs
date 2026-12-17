@@ -690,15 +690,15 @@ fn binding_power(op: BinaryOp) -> (u8, u8) {
     use ArithmeticOp::*;
     use BinaryOp::*;
     match op {
-        FieldAccess => (16, 15),
+        FieldAccess => (15, 16),
         Index | Call => (14, 0),
         // Unary is above cast, but below indexing
-        Cast => (11, 10),
-        Arithmetic(Mul | Div | Rem) => (9, 8),
-        Arithmetic(Add | Sub) => (7, 6),
-        Comparison(_) => (5, 4),
-        Boolean(_) => (3, 2),
-        Assign | ArithmeticAssign(_) => (0, 1),
+        Cast => (10, 11),
+        Arithmetic(Mul | Div | Rem) => (8, 9),
+        Arithmetic(Add | Sub) => (6, 7),
+        Comparison(_) => (4, 5),
+        Boolean(_) => (2, 3),
+        Assign | ArithmeticAssign(_) => (1, 0),
     }
 }
 
