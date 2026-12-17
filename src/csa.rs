@@ -311,6 +311,31 @@ pub fn perform_csa<'a>(mut ast: ParsedFile<'a>, source: &'a str) -> TypedAST<'a>
     // Ensure that there is no recursive structs, as these have infinite size
     for (_, decl) in &ast.structs {
         check_recursive_structs(&ast, decl, &mut Vec::new(), source, &mut diagnostics);
+        for (i, f) in decl.fields.iter().enumerate() {
+            if let Some(p) = decl.fields[..i]
+                .iter()
+                .find(|p| &source[p.ident.clone()] == &source[f.ident.clone()])
+            {
+                diagnostics.push(Diagnostic::DuplicateDefinition {
+                    range: f.ident.clone(),
+                    old: p.ident.clone(),
+                });
+            }
+        }
+    }
+
+    for (_, decl) in &ast.unions {
+        for (i, f) in decl.fields.iter().enumerate() {
+            if let Some(p) = decl.fields[..i]
+                .iter()
+                .find(|p| &source[p.ident.clone()] == &source[f.ident.clone()])
+            {
+                diagnostics.push(Diagnostic::DuplicateDefinition {
+                    range: f.ident.clone(),
+                    old: p.ident.clone(),
+                });
+            }
+        }
     }
 
     let mut functions = HashMap::new();
@@ -450,6 +475,7 @@ fn type_block(
     let mut always_returns = false;
     let visible_vars_old_len = scope.visible_vars.len();
 
+    //TODO check ? propagation here potentially skipping future statements in a block
     for statement in block {
         match statement {
             Statement::Let { ident, expr, ty } => {
@@ -480,12 +506,6 @@ fn type_block(
                 };
 
                 let Some(mut expr) = type_expr(ast, scope, expr, diagnostics, source) else {
-                    let ty = ty
-                        .as_ref()
-                        .map(|ty| {
-                            realize_custom_ty(&ast.structs, &ast.unions, diagnostics, source, ty)
-                        })
-                        .flatten();
                     scope.insert(Variable {
                         ident: ident.clone(),
                         ty: ty.clone(),
@@ -499,6 +519,7 @@ fn type_block(
                     else {
                         continue;
                     };
+
                     if !expr.coerce_to(&ty, source) {
                         diagnostics.push(Diagnostic::CantCoerceType {
                             range: ident.clone(),
@@ -687,33 +708,57 @@ fn realize_custom_ty<'a>(
     source: &str,
     ty: &Type,
 ) -> Option<Type> {
-    if let Type::Custom(ident) = ty {
-        if structs.contains_key(&source[ident.clone()]) {
-            Some(Type::Struct(ident.clone()))
-        } else if unions.contains_key(&source[ident.clone()]) {
-            Some(Type::Union(ident.clone()))
-        } else {
-            diagnostics.push(Diagnostic::NoTypeNamed {
-                range: ident.clone(),
-            });
-            None
+    // if let Type::Custom(ident) = ty {
+    //     if structs.contains_key(&source[ident.clone()]) {
+    //         Some(Type::Struct(ident.clone()))
+    //     } else if unions.contains_key(&source[ident.clone()]) {
+    //         Some(Type::Union(ident.clone()))
+    //     } else {
+    //         diagnostics.push(Diagnostic::NoTypeNamed {
+    //             range: ident.clone(),
+    //         });
+    //         None
+    //     }
+    // } else {
+    //     let mut tmp = ty;
+    //     while let Type::Pointer(ty) = tmp {
+    //         if let Type::Custom(ref ident) = **ty {
+    //             if !structs.contains_key(&source[ident.clone()])
+    //                 && !unions.contains_key(&source[ident.clone()])
+    //             {
+    //                 diagnostics.push(Diagnostic::NoTypeNamed {
+    //                     range: ident.clone(),
+    //                 });
+    //             }
+    //             break;
+    //         };
+    //         tmp = ty;
+    //     }
+    //     Some(ty.clone())
+    // }
+
+    match ty {
+        Type::Custom(ident) => {
+            let name = &source[ident.clone()];
+
+            if structs.contains_key(name) {
+                Some(Type::Struct(ident.clone()))
+            } else if unions.contains_key(name) {
+                Some(Type::Union(ident.clone()))
+            } else {
+                diagnostics.push(Diagnostic::NoTypeNamed {
+                    range: ident.clone(),
+                });
+                None
+            }
         }
-    } else {
-        let mut tmp = ty;
-        while let Type::Pointer(ty) = tmp {
-            if let Type::Custom(ref ident) = **ty {
-                if !structs.contains_key(&source[ident.clone()])
-                    && !unions.contains_key(&source[ident.clone()])
-                {
-                    diagnostics.push(Diagnostic::NoTypeNamed {
-                        range: ident.clone(),
-                    });
-                }
-                break;
-            };
-            tmp = ty;
+
+        Type::Pointer(inner) => {
+            let realized = realize_custom_ty(structs, unions, diagnostics, source, inner)?;
+            Some(Type::Pointer(Box::new(realized)))
         }
-        Some(ty.clone())
+
+        _ => Some(ty.clone()),
     }
 }
 
